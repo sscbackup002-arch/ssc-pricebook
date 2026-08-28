@@ -1,0 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function role() {
+      return request.auth != null ? request.auth.token.role : null;
+    }
+    function isSignedIn() { return request.auth != null; }
+    function isEditor() { return role() == 'admin' || role() == 'editor'; }
+
+    // ข้อมูลพนักงาน/PIN เข้าถึงได้ผ่าน Cloud Functions (loginWithPin, manageStaff) เท่านั้น
+    // ห้าม client อ่าน/เขียนตรง ๆ เด็ดขาด เพื่อไม่ให้ PIN รั่วไหล
+    match /staff/{staffId} {
+      allow read, write: if false;
+    }
+
+    match /products/{productId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isEditor();
+
+      match /history/{historyId} {
+        allow read: if isSignedIn();
+        allow create: if isEditor();
+        allow update, delete: if false;
+      }
+    }
+
+    match /units/{unitId} {
+      allow read: if isSignedIn();
+      allow write: if isEditor();
+    }
+
+    match /categories/{categoryId} {
+      allow read: if isSignedIn();
+      allow write: if isEditor();
+    }
+  }
+}
