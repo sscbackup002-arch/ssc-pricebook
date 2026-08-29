@@ -1,71 +1,80 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { onAuthStateChanged, signInWithCustomToken, signOut } from 'firebase/auth'
-import { httpsCallable } from 'firebase/functions'
-import { auth, functions } from '../firebase'
+import { onAuthStateChanged, signInAnonymously, signOut } from 'firebase/auth'
+import { deleteDoc, doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore'
+import { auth, db } from '../firebase'
 
 const AuthContext = createContext(null)
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(undefined) // undefined = ยังไม่รู้สถานะ, null = ยังไม่ล็อกอิน
-  const [profile, setProfile] = useState(null) // { role, staffId, name }
+  const [user, setUser] = useState(undefined) // undefined = ยังไม่รู้สถานะ, null = sign-in ไม่สำเร็จ
+  const [profile, setProfile] = useState(undefined) // undefined = ยังไม่รู้, null = ยังไม่มี session (ต้องใส่ PIN)
   const [error, setError] = useState('')
 
+  // ล็อกอินแบบไม่ระบุตัวตน (ฟรี ไม่ต้องใช้ Blaze) เพื่อให้มี request.auth สำหรับ Firestore Rules
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (u) => {
-      if (!u) {
-        setUser(null)
-        setProfile(null)
-        return
-      }
-      try {
-        const result = await u.getIdTokenResult(true)
-        setProfile({
-          role: result.claims.role || 'guest',
-          staffId: result.claims.staffId || null,
-          name: u.displayName || ''
-        })
+    const unsub = onAuthStateChanged(auth, (u) => {
+      if (u) {
         setUser(u)
-      } catch (e) {
-        setUser(null)
-        setProfile(null)
+      } else {
+        signInAnonymously(auth).catch(() => setUser(null))
       }
     })
     return unsub
   }, [])
 
+  // ฟัง session ของอุปกรณ์นี้แบบเรียลไทม์ — ถ้ายังไม่เคยใส่ PIN หรือ session ถูกลบ จะกลับไปหน้า PIN ทันที
+  useEffect(() => {
+    if (!user) {
+      setProfile(user === null ? null : undefined)
+      return
+    }
+    const ref = doc(db, 'sessions', user.uid)
+    const unsub = onSnapshot(
+      ref,
+      (snap) => setProfile(snap.exists() ? snap.data() : null),
+      () => setProfile(null)
+    )
+    return unsub
+  }, [user])
+
   const loginWithPin = async (pin) => {
     setError('')
     try {
-      const call = httpsCallable(functions, 'loginWithPin')
-      const res = await call({ pin })
-      await signInWithCustomToken(auth, res.data.token)
+      if (!user) {
+        setError('ระบบยังไม่พร้อม กรุณาลองใหม่อีกครั้ง')
+        return false
+      }
+      const staffSnap = await getDoc(doc(db, 'staff', pin))
+      if (!staffSnap.exists() || staffSnap.data().active === false) {
+        setError('PIN ไม่ถูกต้อง หรือถูกปิดใช้งานแล้ว')
+        return false
+      }
+      const staff = staffSnap.data()
+      await setDoc(doc(db, 'sessions', user.uid), {
+        pin,
+        role: staff.role,
+        name: staff.name || '',
+        loggedInAt: serverTimestamp()
+      })
       return true
     } catch (e) {
-      setError(mapAuthError(e))
+      setError('เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
       return false
     }
   }
 
-  const logout = () => signOut(auth)
+  const logout = async () => {
+    if (user) {
+      await deleteDoc(doc(db, 'sessions', user.uid)).catch(() => {})
+    }
+    await signOut(auth).catch(() => {})
+  }
 
   return (
     <AuthContext.Provider value={{ user, profile, loginWithPin, logout, error }}>
       {children}
     </AuthContext.Provider>
   )
-}
-
-function mapAuthError(e) {
-  switch (e.code) {
-    case 'functions/not-found':
-      return 'PIN ไม่ถูกต้อง หรือถูกปิดใช้งานแล้ว'
-    case 'functions/invalid-argument':
-      return e.message || 'รูปแบบ PIN ไม่ถูกต้อง'
-    case 'functions/unavailable':
-      return 'เชื่อมต่อระบบไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต'
-    default:
-      return 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่อีกครั้ง'
-  }
 }
 
 export const useAuth = () => useContext(AuthContext)

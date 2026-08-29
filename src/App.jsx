@@ -25,7 +25,7 @@ export default function App() {
   const [addSignal, setAddSignal] = useState(0)
 
   useEffect(() => {
-    if (!user) return
+    if (!profile) return
     const unsubUnits = onSnapshot(query(collection(db, 'units'), orderBy('name')), (snap) => {
       setUnits(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
     })
@@ -36,9 +36,9 @@ export default function App() {
       unsubUnits()
       unsubCats()
     }
-  }, [user])
+  }, [profile])
 
-  if (user === undefined) {
+  if (user === undefined || profile === undefined || user === null) {
     return (
       <div className="splash">
         <span className="brand-mark">฿</span>
@@ -46,7 +46,7 @@ export default function App() {
     )
   }
 
-  if (!user) {
+  if (!profile) {
     return <PinLogin />
   }
 

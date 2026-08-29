@@ -4,6 +4,9 @@
 **นำเข้า/ส่งออก CSV**, **หมวดหมู่สินค้าที่ตั้งไว้ล่วงหน้า** และ **ประวัติการเปลี่ยนราคา**
 ข้อมูลซิงค์เรียลไทม์ผ่าน Firebase และติดตั้งเป็นแอปบนมือถือได้ (PWA)
 
+**ใช้ได้ฟรีทั้งหมดบนแผน Spark (ฟรี) ของ Firebase — ไม่ต้องอัปเกรดเป็น Blaze/ผูกบัตรเครดิตแต่อย่างใด**
+ระบบ PIN/สิทธิ์ทำงานผ่าน Firestore Security Rules ล้วน ๆ ไม่ได้ใช้ Cloud Functions
+
 ---
 
 ## ฟีเจอร์หลัก
@@ -32,43 +35,34 @@ npm run dev
 
 ---
 
-## 2) ตั้งค่า Firebase
+## 2) ตั้งค่า Firebase (แผนฟรี Spark — ไม่ต้องผูกบัตร)
 
 1. เข้า [Firebase Console](https://console.firebase.google.com/) → **Add project**
 2. เมนูซ้าย **Build → Firestore Database** → **Create database** → เลือก location ที่ใกล้ (เช่น `asia-southeast1`) → โหมด **Production**
-3. เมนูซ้าย **Build → Authentication** → **Get started** — ไม่ต้องเปิดวิธีเข้าสู่ระบบใด ๆ เพิ่ม
-   (ระบบ PIN ของแอปนี้ใช้ **Custom Token** ที่สร้างจาก Cloud Function ไม่ได้ใช้ Email/Password หรือ Provider สำเร็จรูป)
-4. **สำคัญ — อัปเกรดเป็นแผน Blaze**: ไปที่ไอคอนเฟือง → **Usage and billing** → **Modify plan** → เลือก **Blaze (Pay as you go)**
-   จำเป็นต้องใช้แผนนี้เพื่อ deploy Cloud Functions (ระบบ PIN login ทำงานผ่าน Cloud Functions)
-   แต่ **โควตาฟรีต่อเดือนสูงมาก** (2 ล้านครั้ง/เดือน) ร้านค้าทั่วไปแทบไม่มีทางใช้เกินฟรีจนต้องเสียเงิน
-5. กลับไปหน้า **Project settings** → **Your apps** → กด **</>** (Web) → ตั้งชื่อแอป → คัดลอกค่า config
+3. เมนูซ้าย **Build → Authentication** → **Get started** → แท็บ **Sign-in method** →
+   เปิดใช้งานผู้ให้บริการ **Anonymous** (ไม่ใช่ Email/Password) — ใช้แค่เพื่อให้แอปมีตัวตนสำหรับ Firestore Rules
+   ตรวจสิทธิ์เท่านั้น ผู้ใช้จะไม่เห็นหรือรับรู้ขั้นตอนนี้เลย เพราะแอปล็อกอินแบบไม่ระบุตัวตนให้อัตโนมัติ
+4. กลับไปหน้า **Project settings** → **Your apps** → กด **</>** (Web) → ตั้งชื่อแอป → คัดลอกค่า config
    ไปใส่ในไฟล์ `.env` (ชื่อตัวแปรตรงกับ `.env.example`)
 
 ---
 
-## 3) ติดตั้ง Firebase CLI และ deploy Cloud Functions + Firestore Rules
+## 3) Deploy Firestore Security Rules
 
 ```bash
 npm install -g firebase-tools
 firebase login
 ```
 
-แก้ไฟล์ `.firebaserc` ในโปรเจกต์ ใส่ Project ID ของคุณแทน `YOUR_FIREBASE_PROJECT_ID`
-(ดู Project ID ได้ที่ Project settings ในหน้า Firebase Console)
-
-ติดตั้ง dependencies ของ Cloud Functions แล้ว deploy:
+แก้ไฟล์ `.firebaserc` ใส่ Project ID ของคุณแทน `YOUR_FIREBASE_PROJECT_ID` (ดูได้ที่ Project settings)
 
 ```bash
-cd functions
-npm install
-cd ..
-firebase deploy --only functions,firestore:rules,firestore:indexes
+firebase deploy --only firestore:rules,firestore:indexes
 ```
 
-ขั้นตอนนี้จะ deploy:
-- ฟังก์ชัน `loginWithPin` — ตรวจ PIN และออก token ให้ล็อกอิน
-- ฟังก์ชัน `manageStaff` — ให้แอดมินเพิ่ม/แก้ไข/ลบพนักงานจากหน้าแอป
-- Firestore Security Rules — ป้องกันไม่ให้ guest แก้ไขข้อมูล และล็อกข้อมูล PIN ไม่ให้ client อ่านตรง ๆ ได้เลย
+กฎในไฟล์ `firestore.rules` คือหัวใจของระบบสิทธิ์: มันจะตรวจสด ๆ ทุกครั้งว่าอุปกรณ์ที่กำลังขอข้อมูลมี
+"session" ที่ผูกกับ PIN ที่ยัง active อยู่จริงหรือไม่ ถ้าแอดมินปิดใช้งาน/ลบ/เปลี่ยน PIN
+คนที่ใช้ PIN นั้นจะถูกตัดสิทธิ์ทันทีในคำขอถัดไป โดยไม่ต้องมีเซิร์ฟเวอร์ฝั่งเราเองเลย
 
 ---
 
@@ -77,19 +71,19 @@ firebase deploy --only functions,firestore:rules,firestore:indexes
 เนื่องจากสิทธิ์แอดมินต้องมีอย่างน้อย 1 คนก่อนถึงจะเข้าไปเพิ่มพนักงานคนอื่นในแอปได้ ให้สร้างเอกสารแรกด้วยมือ:
 
 1. Firebase Console → **Firestore Database** → **Start collection** → ตั้งชื่อคอลเลกชัน `staff`
-2. เพิ่มเอกสาร (Document ID เลือก Auto-ID ได้เลย) ใส่ฟิลด์ดังนี้:
+2. เพิ่มเอกสาร — **สำคัญ: ตั้ง Document ID เป็นเลข PIN ที่ต้องการเอง** (ไม่ใช่ Auto-ID) เช่น `123456`
+   แล้วใส่ฟิลด์ดังนี้:
 
    | ฟิลด์ | ชนิด | ค่า |
    |---|---|---|
-   | `pin` | string | PIN 4-6 หลักที่ต้องการ เช่น `123456` |
    | `name` | string | ชื่อแอดมิน เช่น `เจ้าของร้าน` |
    | `role` | string | `admin` |
    | `active` | boolean | `true` |
    | `createdAt` | timestamp | กดปุ่มตั้งเป็นเวลาปัจจุบันได้เลย |
 
 3. เปิดแอป → ใส่ PIN นี้ → เข้าสู่ระบบในสิทธิ์แอดมินได้ทันที
-4. จากนั้นไปที่หน้า **"พนักงาน"** ในแอป เพื่อเพิ่ม PIN ให้พนักงานคนอื่น ๆ (เลือกสิทธิ์ได้แค่ "คนปรับราคา" หรือ "ดูอย่างเดียว" —
-   สิทธิ์แอดมินเพิ่มคนใหม่ได้จากขั้นตอนนี้ที่ Firestore Console เท่านั้น เพื่อความปลอดภัย)
+4. จากนั้นไปที่หน้า **"พนักงาน"** ในแอป เพื่อเพิ่ม PIN ให้พนักงานคนอื่น ๆ ได้เลย (แอดมินเพิ่ม/แก้ไข/ลบพนักงาน
+   จากในแอปได้ทั้งหมด ไม่ต้องกลับมาที่ Firestore Console อีก ยกเว้นตอนตั้งแอดมินคนแรกครั้งเดียวนี้)
 
 ---
 
@@ -110,11 +104,11 @@ git push -u origin main
 
 1. [Netlify](https://app.netlify.com/) → **Add new site → Import an existing project** → เลือก repo
 2. Build settings อ่านจาก `netlify.toml` อยู่แล้ว ไม่ต้องแก้
-3. **Site settings → Environment variables** → เพิ่มตัวแปรทั้ง 6 ตัวจาก `.env`
+3. **Site settings → Environment variables** → เพิ่มตัวแปรทั้ง 5 ตัวจาก `.env`
 4. กด **Deploy site**
 
 หลังจากนี้ **ทุกครั้งที่ `git push`, Netlify จะ build เว็บให้อัตโนมัติ** —
-ส่วน Cloud Functions/Firestore Rules ต้อง `firebase deploy` แยกต่างหากทุกครั้งที่แก้โค้ดใน `functions/` หรือ `firestore.rules`
+ถ้าแก้ `firestore.rules` ในอนาคต ต้อง `firebase deploy --only firestore:rules` แยกต่างหากอีกครั้ง
 
 ---
 
@@ -146,19 +140,32 @@ git push -u origin main
 | ดูประวัติราคา | ✅ | ✅ | ✅ |
 | จัดการพนักงาน (เพิ่ม/ลบ/เปลี่ยน PIN) | ✅ | ❌ | ❌ |
 
+### หลักการทำงานของระบบสิทธิ์ (ไม่มี Cloud Functions)
+
+- แอปล็อกอินแบบ **Anonymous Auth** ให้อัตโนมัติทุกครั้งที่เปิด (ผู้ใช้ไม่เห็นขั้นตอนนี้)
+- ตอนใส่ PIN แอปจะไปอ่านเอกสาร `staff/{PIN}` (PIN คือ document id) ถ้าพบและ `active == true`
+  จะสร้างเอกสาร `sessions/{อุปกรณ์นี้}` ผูกไว้
+- **Firestore Rules จะตรวจสอบเองทุกครั้ง** ว่าเอกสาร `sessions` นั้นอ้างอิง `staff` ที่มีอยู่จริง, active,
+  และ role ตรงกันหรือไม่ — ผู้ใช้ปลอมแปลงค่าจาก browser console ไม่ได้ เพราะเซิร์ฟเวอร์ Firestore เป็นคนตรวจ
+  ไม่ใช่โค้ดฝั่ง client
+
+### ข้อจำกัดที่ควรรู้
+
+เนื่องจากไม่มี Cloud Functions มาช่วยจำกัดการเดา PIN (rate limiting) การตรวจ PIN จึงทำผ่าน Firestore
+โดยตรง — ถ้ากังวลเรื่องการเดา PIN แนะนำให้ตั้ง **PIN 6 หลัก** แทน 4 หลัก (โอกาสเดาถูกต่ำกว่ามาก)
+เหมาะสำหรับร้านค้าที่ให้พนักงานที่ไว้ใจได้ใช้งานภายในทีม ไม่ใช่ระบบความปลอดภัยระดับสูง
+
 ---
 
 ## โครงสร้างโปรเจกต์
 
 ```
-firestore.rules            กฎความปลอดภัย — บังคับสิทธิ์ตาม role, ล็อกข้อมูล staff ทั้งหมด
-firestore.indexes.json     ดัชนีที่ Cloud Function loginWithPin ต้องใช้
+firestore.rules            หัวใจของระบบสิทธิ์ — ตรวจ role สดทุกครั้งจาก sessions + staff
+firestore.indexes.json     ดัชนี Firestore (ปัจจุบันไม่ต้องมี custom index)
 firebase.json / .firebaserc  ค่า config สำหรับ firebase deploy
-functions/
-  index.js                 loginWithPin (ตรวจ PIN, ออก token), manageStaff (แอดมินจัดการพนักงาน)
 src/
-  firebase.js               การเชื่อมต่อ Firebase (auth, firestore, functions)
-  context/AuthContext.jsx   สถานะการล็อกอินและ role จาก custom claims
+  firebase.js               การเชื่อมต่อ Firebase (auth, firestore)
+  context/AuthContext.jsx   Anonymous sign-in + ตรวจ PIN + ฟัง session แบบเรียลไทม์
   components/
     PinLogin.jsx             หน้าใส่ PIN
     NavBar.jsx                เมนู (ปรับตาม role)
@@ -171,14 +178,16 @@ src/
     SettingsPage.jsx          รวมหน่วย/หมวดหมู่/CSV
     UnitsManager.jsx / CategoriesManager.jsx  จัดการหน่วย/หมวดหมู่ที่ตั้งไว้ล่วงหน้า
     CsvTools.jsx               นำเข้า/ส่งออก CSV
-    StaffManager.jsx          จัดการพนักงาน (เฉพาะแอดมิน)
+    StaffManager.jsx          จัดการพนักงาน (เฉพาะแอดมิน) — เขียน Firestore ตรง ๆ
 ```
 
 ## แก้ปัญหาที่พบบ่อย
 
-- **ใส่ PIN ถูกแล้วเข้าไม่ได้ / ฟังก์ชันไม่ตอบสนอง:** ตรวจว่า deploy Cloud Functions สำเร็จ (`firebase deploy --only functions`)
-  และเปิดแผน Blaze แล้ว — ดู log ได้ที่ Firebase Console → Functions
-- **หน้าพนักงานบอก "ต้องเป็นแอดมินเท่านั้น" ทั้งที่ล็อกอินด้วย PIN แอดมิน:** ลองออกจากระบบแล้วเข้าใหม่
-  (custom claims จะถูกฝังตอนล็อกอินใหม่แต่ละครั้ง)
-- **บันทึกสินค้าไม่ได้ (permission denied):** ตรวจว่า deploy `firestore:rules` แล้ว และ role ของ PIN ที่ใช้อยู่ไม่ใช่ guest
-- **ขึ้นหน้าเปล่า/error เกี่ยวกับ firebase config:** ตรวจ `.env` (หรือ Environment variables บน Netlify) ให้ครบ 6 ตัว
+- **ใส่ PIN ถูกแล้วเข้าไม่ได้:** ตรวจว่าเปิดใช้ **Anonymous** ใน Authentication → Sign-in method แล้ว
+  และ deploy `firestore:rules` แล้วจริง
+- **หน้าพนักงานว่างเปล่า/โหลดไม่ขึ้น:** ต้องล็อกอินด้วย PIN สิทธิ์แอดมินเท่านั้นถึงจะ list รายชื่อพนักงานได้
+  (ตามกฎใน `firestore.rules`)
+- **บันทึกสินค้าไม่ได้ (permission denied):** ตรวจว่า deploy `firestore:rules` แล้ว, PIN ที่ใช้ไม่ใช่ guest,
+  และ session ยังไม่ถูกปิดใช้งาน (ลองออกจากระบบแล้วใส่ PIN ใหม่)
+- **ขึ้นหน้าเปล่า/error เกี่ยวกับ firebase config:** ตรวจ `.env` (หรือ Environment variables บน Netlify)
+  ให้ครบ 5 ตัว

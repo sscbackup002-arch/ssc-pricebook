@@ -2,36 +2,68 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function role() {
-      return request.auth != null ? request.auth.token.role : null;
-    }
-    function isSignedIn() { return request.auth != null; }
-    function isEditor() { return role() == 'admin' || role() == 'editor'; }
+    function signedIn() { return request.auth != null; }
 
-    // ข้อมูลพนักงาน/PIN เข้าถึงได้ผ่าน Cloud Functions (loginWithPin, manageStaff) เท่านั้น
-    // ห้าม client อ่าน/เขียนตรง ๆ เด็ดขาด เพื่อไม่ให้ PIN รั่วไหล
-    match /staff/{staffId} {
-      allow read, write: if false;
+    // ดึงข้อมูล session (pin/role) ของผู้ใช้คนปัจจุบัน ถ้ายังไม่เคยล็อกอินด้วย PIN จะได้ null
+    function sessionData() {
+      return exists(/databases/$(database)/documents/sessions/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/sessions/$(request.auth.uid)).data
+        : null;
+    }
+
+    // สิทธิ์จริงของผู้ใช้ ตรวจสดจากเอกสาร staff/{pin} ทุกครั้ง (ถ้าแอดมินปิดใช้งาน/ลบ/เปลี่ยน PIN
+    // จะมีผลทันทีกับคำขอถัดไป โดยไม่ต้องรอ token หมดอายุ)
+    function currentRole() {
+      let s = sessionData();
+      return s != null
+        && exists(/databases/$(database)/documents/staff/$(s.pin))
+        && get(/databases/$(database)/documents/staff/$(s.pin)).data.active == true
+        ? get(/databases/$(database)/documents/staff/$(s.pin)).data.role
+        : null;
+    }
+
+    function hasSession() { return currentRole() != null; }
+    function isEditor() { return currentRole() == 'admin' || currentRole() == 'editor'; }
+    function isAdmin() { return currentRole() == 'admin'; }
+
+    // staff: document id = ตัว PIN เอง
+    // - "get" (อ่านทีละรายการด้วย PIN ที่รู้อยู่แล้ว) อนุญาตให้ทุกคนที่ sign-in (แม้ยังไม่มี session)
+    //   เพราะต้องใช้ตอนกำลังตรวจ PIN ครั้งแรกก่อนจะมี session เกิดขึ้น
+    // - "list" (ดึงทั้งรายการ) อนุญาตเฉพาะแอดมิน กัน PIN ทั้งหมดรั่วไหล
+    match /staff/{pin} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // sessions: document id = uid ของผู้ใช้ (Anonymous Auth) — เขียนได้เฉพาะของตัวเอง
+    // และต้องอ้างอิง staff/{pin} จริงที่ active และ role ตรงกันเท่านั้น (ตรวจฝั่งเซิร์ฟเวอร์โดย Firestore เอง)
+    match /sessions/{uid} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && exists(/databases/$(database)/documents/staff/$(request.resource.data.pin))
+        && get(/databases/$(database)/documents/staff/$(request.resource.data.pin)).data.active == true
+        && get(/databases/$(database)/documents/staff/$(request.resource.data.pin)).data.role == request.resource.data.role;
     }
 
     match /products/{productId} {
-      allow read: if isSignedIn();
+      allow read: if hasSession();
       allow create, update, delete: if isEditor();
 
       match /history/{historyId} {
-        allow read: if isSignedIn();
+        allow read: if hasSession();
         allow create: if isEditor();
         allow update, delete: if false;
       }
     }
 
     match /units/{unitId} {
-      allow read: if isSignedIn();
+      allow read: if hasSession();
       allow write: if isEditor();
     }
 
     match /categories/{categoryId} {
-      allow read: if isSignedIn();
+      allow read: if hasSession();
       allow write: if isEditor();
     }
   }

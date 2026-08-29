@@ -1,25 +1,36 @@
 import { useEffect, useState } from 'react'
-import { httpsCallable } from 'firebase/functions'
-import { functions } from '../firebase'
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc
+} from 'firebase/firestore'
+import { db } from '../firebase'
 
 const ROLE_LABEL = { admin: 'แอดมิน', editor: 'คนปรับราคา', guest: 'ดูอย่างเดียว' }
-const call = httpsCallable(functions, 'manageStaff')
 
 export default function StaffManager() {
   const [staff, setStaff] = useState([])
   const [loading, setLoading] = useState(true)
   const [form, setForm] = useState({ name: '', pin: '', role: 'editor' })
-  const [editingId, setEditingId] = useState(null)
+  const [editingPin, setEditingPin] = useState(null)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
 
   const load = async () => {
     setLoading(true)
     try {
-      const res = await call({ action: 'list' })
-      setStaff(res.data.staff)
+      const q = query(collection(db, 'staff'), orderBy('createdAt', 'desc'))
+      const snap = await getDocs(q)
+      setStaff(snap.docs.map((d) => ({ pin: d.id, ...d.data() })))
     } catch (e) {
-      setErr(e.message)
+      setErr('โหลดรายชื่อพนักงานไม่สำเร็จ: ' + e.message)
     }
     setLoading(false)
   }
@@ -30,7 +41,8 @@ export default function StaffManager() {
 
   const resetForm = () => {
     setForm({ name: '', pin: '', role: 'editor' })
-    setEditingId(null)
+    setEditingPin(null)
+    setErr('')
   }
 
   const submit = async (e) => {
@@ -42,33 +54,58 @@ export default function StaffManager() {
     }
     setSaving(true)
     try {
-      if (editingId) {
-        await call({ action: 'update', staffId: editingId, name: form.name, pin: form.pin, role: form.role })
+      const pinChanged = editingPin && editingPin !== form.pin
+
+      if (!editingPin || pinChanged) {
+        const dup = await getDoc(doc(db, 'staff', form.pin))
+        if (dup.exists()) {
+          setErr('PIN นี้ถูกใช้งานอยู่แล้ว กรุณาใช้ PIN อื่น')
+          setSaving(false)
+          return
+        }
+      }
+
+      if (pinChanged) {
+        // PIN คือ document id เอง ถ้าเปลี่ยน PIN ต้องสร้างเอกสารใหม่แล้วลบของเดิม
+        await setDoc(doc(db, 'staff', form.pin), {
+          name: form.name,
+          role: form.role,
+          active: true,
+          createdAt: serverTimestamp()
+        })
+        await deleteDoc(doc(db, 'staff', editingPin))
+      } else if (editingPin) {
+        await updateDoc(doc(db, 'staff', editingPin), { name: form.name, role: form.role })
       } else {
-        await call({ action: 'create', name: form.name, pin: form.pin, role: form.role })
+        await setDoc(doc(db, 'staff', form.pin), {
+          name: form.name,
+          role: form.role,
+          active: true,
+          createdAt: serverTimestamp()
+        })
       }
       resetForm()
       await load()
     } catch (e) {
-      setErr(e.message)
+      setErr('บันทึกไม่สำเร็จ: ' + e.message)
     }
     setSaving(false)
   }
 
   const edit = (s) => {
-    setForm({ name: s.name || '', pin: s.pin || '', role: s.role })
-    setEditingId(s.id)
+    setForm({ name: s.name || '', pin: s.pin, role: s.role })
+    setEditingPin(s.pin)
     setErr('')
   }
 
   const toggleActive = async (s) => {
-    await call({ action: 'update', staffId: s.id, active: !s.active })
+    await updateDoc(doc(db, 'staff', s.pin), { active: !s.active })
     load()
   }
 
   const remove = async (s) => {
     if (confirm(`ลบพนักงาน "${s.name || 'ไม่มีชื่อ'}" ใช่หรือไม่?`)) {
-      await call({ action: 'delete', staffId: s.id })
+      await deleteDoc(doc(db, 'staff', s.pin))
       load()
     }
   }
@@ -110,13 +147,13 @@ export default function StaffManager() {
         </label>
         {err && <p className="error-text">{err}</p>}
         <div className="form-actions">
-          {editingId && (
+          {editingPin && (
             <button type="button" className="btn btn-ghost" onClick={resetForm}>
               ยกเลิก
             </button>
           )}
           <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? 'กำลังบันทึก...' : editingId ? 'บันทึกการแก้ไข' : '+ เพิ่มพนักงาน'}
+            {saving ? 'กำลังบันทึก...' : editingPin ? 'บันทึกการแก้ไข' : '+ เพิ่มพนักงาน'}
           </button>
         </div>
       </form>
@@ -125,7 +162,7 @@ export default function StaffManager() {
 
       <div className="product-list">
         {staff.map((s) => (
-          <div key={s.id} className={`product-card ${s.active ? '' : 'pending'}`}>
+          <div key={s.pin} className={`product-card ${s.active ? '' : 'pending'}`}>
             <div className="product-card-head" style={{ cursor: 'default' }}>
               <div>
                 <h3>{s.name || '(ไม่มีชื่อ)'}</h3>
