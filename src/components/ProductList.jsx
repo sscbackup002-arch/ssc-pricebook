@@ -8,6 +8,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc
 } from 'firebase/firestore'
 import { db } from '../firebase'
@@ -15,12 +16,28 @@ import ProductCard from './ProductCard'
 import ProductForm from './ProductForm'
 import { useAuth } from '../context/AuthContext'
 
+const PUBLIC_FIELDS = ['name', 'category', 'note', 'levels', 'image']
+
+async function syncPublicMirror(id, data) {
+  if (data.shareEnabled) {
+    const publicDoc = {}
+    PUBLIC_FIELDS.forEach((k) => (publicDoc[k] = data[k] ?? null))
+    publicDoc.updatedAt = serverTimestamp()
+    await setDoc(doc(db, 'public_products', id), publicDoc)
+  } else {
+    await deleteDoc(doc(db, 'public_products', id)).catch(() => {})
+  }
+}
+
 export default function ProductList({ savedUnits, savedCategories, addSignal }) {
   const { profile } = useAuth()
   const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [sortBy, setSortBy] = useState('name')
+  const [lowStockOnly, setLowStockOnly] = useState(false)
   const [editing, setEditing] = useState(null) // null=ไม่แสดงฟอร์ม, {}=เพิ่มใหม่, product=แก้ไข
 
   // เปิดฟอร์มเพิ่มสินค้าเมื่อกดปุ่ม "+" จากแถบเมนู (sidebar) — เฉพาะคนที่มีสิทธิ์แก้ไข
@@ -38,13 +55,34 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
     return unsub
   }, [])
 
+  const isLowStock = (p) =>
+    p.stock !== null && p.stock !== undefined && p.lowStockThreshold !== null && p.lowStockThreshold !== undefined
+      ? Number(p.stock) <= Number(p.lowStockThreshold)
+      : false
+
+  const lowStockCount = useMemo(() => products.filter(isLowStock).length, [products])
+
   const filtered = useMemo(() => {
     const s = search.trim().toLowerCase()
-    if (!s) return products
-    return products.filter(
-      (p) => p.name?.toLowerCase().includes(s) || p.category?.toLowerCase().includes(s)
-    )
-  }, [products, search])
+    let list = products
+    if (s) {
+      list = list.filter((p) => p.name?.toLowerCase().includes(s) || p.category?.toLowerCase().includes(s))
+    }
+    if (categoryFilter) {
+      list = list.filter((p) => p.category === categoryFilter)
+    }
+    if (lowStockOnly) {
+      list = list.filter(isLowStock)
+    }
+    const sorted = [...list]
+    if (sortBy === 'name') sorted.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'th'))
+    else if (sortBy === 'priceAsc') sorted.sort((a, b) => (a.levels?.at(-1)?.price ?? 0) - (b.levels?.at(-1)?.price ?? 0))
+    else if (sortBy === 'priceDesc') sorted.sort((a, b) => (b.levels?.at(-1)?.price ?? 0) - (a.levels?.at(-1)?.price ?? 0))
+    else if (sortBy === 'updated') {
+      sorted.sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0))
+    }
+    return sorted
+  }, [products, search, categoryFilter, sortBy, lowStockOnly])
 
   const handleSubmit = async (data) => {
     if (editing?.id) {
@@ -58,12 +96,14 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
         })
       }
       await updateDoc(doc(db, 'products', editing.id), { ...data, updatedAt: serverTimestamp() })
+      await syncPublicMirror(editing.id, data)
     } else {
-      await addDoc(collection(db, 'products'), {
+      const ref = await addDoc(collection(db, 'products'), {
         ...data,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       })
+      await syncPublicMirror(ref.id, data)
     }
     setEditing(null)
   }
@@ -71,7 +111,24 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
   const handleDelete = async (product) => {
     if (confirm(`ลบสินค้า "${product.name}" ใช่หรือไม่?`)) {
       await deleteDoc(doc(db, 'products', product.id))
+      await deleteDoc(doc(db, 'public_products', product.id)).catch(() => {})
     }
+  }
+
+  const handleDuplicate = async (product) => {
+    const { id, createdAt, updatedAt, ...rest } = product
+    const ref = await addDoc(collection(db, 'products'), {
+      ...rest,
+      name: `${product.name} (สำเนา)`,
+      shareEnabled: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    })
+    setEditing({ id: ref.id, ...rest, name: `${product.name} (สำเนา)`, shareEnabled: false })
+  }
+
+  const handleStockChange = async (product, newStock) => {
+    await updateDoc(doc(db, 'products', product.id), { stock: newStock, updatedAt: serverTimestamp() })
   }
 
   if (editing !== null && canEdit) {
@@ -109,6 +166,33 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
         onChange={(e) => setSearch(e.target.value)}
       />
 
+      <div className="filter-row">
+        <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+          <option value="">ทุกหมวดหมู่</option>
+          {savedCategories?.map((c) => (
+            <option key={c.id} value={c.name}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+          <option value="name">เรียง: ชื่อ ก-ฮ</option>
+          <option value="priceAsc">เรียง: ราคาต่ำ-สูง</option>
+          <option value="priceDesc">เรียง: ราคาสูง-ต่ำ</option>
+          <option value="updated">เรียง: อัปเดตล่าสุด</option>
+        </select>
+      </div>
+
+      {lowStockCount > 0 && (
+        <button
+          type="button"
+          className={`low-stock-banner ${lowStockOnly ? 'active' : ''}`}
+          onClick={() => setLowStockOnly((v) => !v)}
+        >
+          ⚠️ สินค้าใกล้หมด {lowStockCount} รายการ — {lowStockOnly ? 'แสดงทั้งหมด' : 'กดเพื่อดูเฉพาะรายการนี้'}
+        </button>
+      )}
+
       {loading && <p className="muted">กำลังโหลด...</p>}
       {!loading && filtered.length === 0 && (
         <div className="empty-state">
@@ -119,7 +203,14 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
 
       <div className="product-list">
         {filtered.map((p) => (
-          <ProductCard key={p.id} product={p} onEdit={setEditing} onDelete={handleDelete} />
+          <ProductCard
+            key={p.id}
+            product={p}
+            onEdit={setEditing}
+            onDelete={handleDelete}
+            onDuplicate={handleDuplicate}
+            onStockChange={handleStockChange}
+          />
         ))}
       </div>
     </div>

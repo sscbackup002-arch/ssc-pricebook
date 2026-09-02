@@ -7,6 +7,8 @@ import NavBar from './components/NavBar'
 import ProductList from './components/ProductList'
 import SettingsPage from './components/SettingsPage'
 import StaffManager from './components/StaffManager'
+import PosPage from './components/PosPage'
+import PublicPriceList from './components/PublicPriceList'
 
 const TODAY = new Date().toLocaleDateString('th-TH', {
   weekday: 'long',
@@ -16,6 +18,9 @@ const TODAY = new Date().toLocaleDateString('th-TH', {
 })
 
 const ROLE_LABEL = { admin: 'แอดมิน', editor: 'คนปรับราคา', guest: 'ดูอย่างเดียว (Guest)' }
+
+const isPublicView =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('share') === '1'
 
 export default function App() {
   const { user, profile, logout } = useAuth()
@@ -38,6 +43,11 @@ export default function App() {
     }
   }, [profile])
 
+  // ลิงก์แชร์ราคาสาธารณะ — ไม่ต้องล็อกอินด้วย PIN เลย ข้ามทุกด่านตรวจสอบไปเลย
+  if (isPublicView) {
+    return <PublicPriceList />
+  }
+
   if (user === undefined || profile === undefined || user === null) {
     return (
       <div className="splash">
@@ -56,6 +66,7 @@ export default function App() {
 
   const navItems = [
     { id: 'products', label: 'สินค้า', icon: '🏷️' },
+    { id: 'pos', label: 'คิดเงิน', icon: '🧮' },
     { id: 'settings', label: 'ตั้งค่า', icon: '📐' },
     ...(isAdmin ? [{ id: 'staff', label: 'พนักงาน', icon: '🧑‍💼' }] : []),
     { id: 'account', label: 'บัญชี', icon: '👤' }
@@ -86,6 +97,7 @@ export default function App() {
           {tab === 'products' && (
             <ProductList savedUnits={units} savedCategories={categories} addSignal={addSignal} />
           )}
+          {tab === 'pos' && <PosPage />}
           {tab === 'settings' && <SettingsPage units={units} categories={categories} />}
           {tab === 'staff' && isAdmin && <StaffManager />}
           {tab === 'account' && (

@@ -55,6 +55,12 @@ service cloud.firestore {
         allow create: if isEditor();
         allow update, delete: if false;
       }
+
+      // ต้นทุนสินค้า — แยกเก็บต่างหากจากเอกสารหลัก และล็อกไว้ไม่ให้ guest อ่านได้เลย
+      // (แม้แต่ระดับฐานข้อมูล ไม่ใช่แค่ซ่อนใน UI)
+      match /private/{docId} {
+        allow read, write: if isEditor();
+      }
     }
 
     match /units/{unitId} {
@@ -64,6 +70,13 @@ service cloud.firestore {
 
     match /categories/{categoryId} {
       allow read: if hasSession();
+      allow write: if isEditor();
+    }
+
+    // สำเนาสินค้าที่เปิดแชร์ให้ลูกค้าดูผ่านลิงก์สาธารณะ (ไม่ต้องใส่ PIN)
+    // เขียนได้เฉพาะ editor/admin (แอปจะ sync ให้อัตโนมัติตอนบันทึกสินค้าที่ติ๊ก "แชร์ให้ลูกค้าดู")
+    match /public_products/{productId} {
+      allow read: if true;
       allow write: if isEditor();
     }
   }

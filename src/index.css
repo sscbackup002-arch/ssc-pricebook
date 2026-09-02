@@ -423,6 +423,52 @@ button {
   text-align: left;
 }
 
+.product-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+
+.product-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-s);
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+}
+
+.product-image-full {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: var(--radius-m);
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+}
+
+.image-preview-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.image-preview {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line);
+}
+
+.image-upload-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+}
+
 .product-card-head h3 {
   margin: 0 0 4px;
   font-family: var(--font-display);
@@ -775,6 +821,327 @@ button {
   padding-left: 18px;
   font-size: 0.85rem;
   color: var(--ink-soft);
+}
+
+/* ---------- Field rows / checkboxes ---------- */
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+.checkbox-field input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+/* ---------- Filter row (product list) ---------- */
+
+.filter-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.filter-row select {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 9px 10px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.low-stock-banner {
+  border: 1px solid var(--orange);
+  background: var(--orange-tint);
+  color: var(--orange-dark);
+  border-radius: var(--radius-s);
+  padding: 10px 12px;
+  font-weight: 600;
+  font-size: 0.85rem;
+  text-align: left;
+}
+
+.low-stock-banner.active {
+  background: var(--orange);
+  color: white;
+}
+
+/* ---------- Tag row / share badge ---------- */
+
+.tag-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tag-share {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+/* ---------- Card tool buttons ---------- */
+
+.card-tool-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+
+.card-tool-buttons .btn {
+  flex: 1;
+  min-width: 120px;
+}
+
+/* ---------- Best-price calculator ---------- */
+
+.calc-box {
+  background: var(--paper);
+  border-radius: var(--radius-s);
+  padding: 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.calc-form {
+  display: flex;
+  gap: 8px;
+}
+
+.calc-form input {
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 9px 10px;
+}
+
+.calc-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.calc-line {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.88rem;
+  color: var(--ink-soft);
+}
+
+.calc-total {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 700;
+  font-family: var(--font-display);
+  border-top: 1px dashed var(--line);
+  padding-top: 6px;
+}
+
+.calc-savings {
+  color: var(--green);
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+/* ---------- Cost / margin ---------- */
+
+.cost-box {
+  background: var(--paper);
+  border-radius: var(--radius-s);
+  padding: 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.margin-positive {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.margin-negative {
+  color: var(--red);
+  font-weight: 600;
+}
+
+/* ---------- Stock row ---------- */
+
+.stock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--paper);
+  border-radius: var(--radius-s);
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.stock-row.low {
+  background: var(--red-tint);
+  color: var(--red);
+  font-weight: 600;
+}
+
+.stock-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.stock-buttons .icon-btn {
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+/* ---------- POS page ---------- */
+
+.pos-search-wrap {
+  position: relative;
+}
+
+.pos-results {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  margin-top: 6px;
+  overflow: hidden;
+}
+
+.pos-result-item {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.pos-result-item:last-child {
+  border-bottom: none;
+}
+
+.pos-result-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+  display: block;
+  margin-bottom: 6px;
+}
+
+.pos-result-tiers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pos-tier-chip {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.pos-cart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pos-cart-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 10px 12px;
+}
+
+.pos-cart-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pos-cart-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.pos-cart-qty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pos-cart-qty .icon-btn {
+  background: var(--grey-btn);
+}
+
+.pos-cart-line-total {
+  font-family: var(--font-display);
+  font-weight: 700;
+  min-width: 70px;
+  text-align: right;
+}
+
+.pos-total-row {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.1rem;
+  padding: 12px;
+  background: var(--dark);
+  color: white;
+  border-radius: var(--radius-s);
+}
+
+/* ---------- Public share page ---------- */
+
+.public-shell .navbar {
+  display: none;
+}
+
+/* ---------- Print (receipt) ---------- */
+
+.print-only {
+  display: none;
+}
+
+@media print {
+  .navbar,
+  .app-header,
+  .page-head button,
+  .search-input,
+  .filter-row,
+  .low-stock-banner,
+  .pos-search-wrap,
+  .pos-cart .form-actions,
+  .form-actions {
+    display: none !important;
+  }
+
+  .pos-cart-row {
+    border: none;
+    padding: 4px 0;
+  }
+
+  .print-only {
+    display: block;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
