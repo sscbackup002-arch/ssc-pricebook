@@ -9,14 +9,15 @@ import {
   query,
   serverTimestamp,
   setDoc,
-  updateDoc
+  updateDoc,
+  writeBatch
 } from 'firebase/firestore'
 import { db } from '../firebase'
 import ProductCard from './ProductCard'
 import ProductForm from './ProductForm'
 import { useAuth } from '../context/AuthContext'
 
-const PUBLIC_FIELDS = ['name', 'category', 'note', 'levels', 'image']
+const PUBLIC_FIELDS = ['name', 'category', 'note', 'image', 'levels', 'variants', 'code', 'number', 'size']
 
 async function syncPublicMirror(id, data) {
   if (data.shareEnabled) {
@@ -39,6 +40,11 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
   const [sortBy, setSortBy] = useState('name')
   const [lowStockOnly, setLowStockOnly] = useState(false)
   const [editing, setEditing] = useState(null) // null=ไม่แสดงฟอร์ม, {}=เพิ่มใหม่, product=แก้ไข
+
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState(new Set())
+  const [bulkCategory, setBulkCategory] = useState('')
+  const [bulkBusy, setBulkBusy] = useState(false)
 
   // เปิดฟอร์มเพิ่มสินค้าเมื่อกดปุ่ม "+" จากแถบเมนู (sidebar) — เฉพาะคนที่มีสิทธิ์แก้ไข
   useEffect(() => {
@@ -66,7 +72,12 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
     const s = search.trim().toLowerCase()
     let list = products
     if (s) {
-      list = list.filter((p) => p.name?.toLowerCase().includes(s) || p.category?.toLowerCase().includes(s))
+      list = list.filter(
+        (p) =>
+          p.name?.toLowerCase().includes(s) ||
+          p.category?.toLowerCase().includes(s) ||
+          p.code?.toLowerCase().includes(s)
+      )
     }
     if (categoryFilter) {
       list = list.filter((p) => p.category === categoryFilter)
@@ -131,6 +142,37 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
     await updateDoc(doc(db, 'products', product.id), { stock: newStock, updatedAt: serverTimestamp() })
   }
 
+  const toggleSelect = (id) => {
+    setSelectedIds((s) => {
+      const next = new Set(s)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const exitSelectionMode = () => {
+    setSelectionMode(false)
+    setSelectedIds(new Set())
+    setBulkCategory('')
+  }
+
+  const applyBulkCategory = async () => {
+    if (!bulkCategory || selectedIds.size === 0) return
+    setBulkBusy(true)
+    try {
+      const batch = writeBatch(db)
+      selectedIds.forEach((id) => {
+        batch.update(doc(db, 'products', id), { category: bulkCategory, updatedAt: serverTimestamp() })
+      })
+      await batch.commit()
+      exitSelectionMode()
+    } catch (e) {
+      // เงียบไว้ก่อน ปุ่มจะกลับมากดใหม่ได้
+    }
+    setBulkBusy(false)
+  }
+
   if (editing !== null && canEdit) {
     return (
       <div className="page">
@@ -152,16 +194,45 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
     <div className="page">
       <div className="page-head">
         <h2>สินค้าทั้งหมด</h2>
-        {canEdit && (
-          <button className="btn btn-primary" onClick={() => setEditing({})}>
-            + เพิ่มสินค้า
-          </button>
-        )}
+        <div className="form-actions" style={{ margin: 0 }}>
+          {canEdit && (
+            <button className="btn btn-ghost" onClick={() => (selectionMode ? exitSelectionMode() : setSelectionMode(true))}>
+              {selectionMode ? 'ยกเลิกเลือก' : 'เลือกหลายรายการ'}
+            </button>
+          )}
+          {canEdit && !selectionMode && (
+            <button className="btn btn-primary" onClick={() => setEditing({})}>
+              + เพิ่มสินค้า
+            </button>
+          )}
+        </div>
       </div>
+
+      {selectionMode && (
+        <div className="selection-bar">
+          <span className="count">เลือกแล้ว {selectedIds.size} รายการ</span>
+          <select value={bulkCategory} onChange={(e) => setBulkCategory(e.target.value)}>
+            <option value="">เลือกหมวดหมู่ที่จะกำหนด...</option>
+            {savedCategories?.map((c) => (
+              <option key={c.id} value={c.name}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={applyBulkCategory}
+            disabled={!bulkCategory || selectedIds.size === 0 || bulkBusy}
+          >
+            {bulkBusy ? 'กำลังบันทึก...' : 'กำหนดหมวดหมู่'}
+          </button>
+        </div>
+      )}
 
       <input
         className="search-input"
-        placeholder="ค้นหาสินค้า หรือ หมวดหมู่..."
+        placeholder="ค้นหาสินค้า, รหัสสินค้า หรือ หมวดหมู่..."
         value={search}
         onChange={(e) => setSearch(e.target.value)}
       />
@@ -210,6 +281,9 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
             onDelete={handleDelete}
             onDuplicate={handleDuplicate}
             onStockChange={handleStockChange}
+            selectable={selectionMode}
+            selected={selectedIds.has(p.id)}
+            onToggleSelect={() => toggleSelect(p.id)}
           />
         ))}
       </div>

@@ -409,9 +409,18 @@ button {
 
 .product-card-head {
   width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 16px;
+}
+
+.product-card-head-btn {
+  flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
-  padding: 14px 16px;
+  padding: 10px 8px 10px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -419,8 +428,19 @@ button {
   text-align: right;
 }
 
-.product-card-head > div:first-child {
+.select-checkbox {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.product-card-head-btn > div:first-child {
   text-align: left;
+  min-width: 0;
+}
+
+.product-meta {
+  margin: 0 0 4px;
 }
 
 .product-head-left {
@@ -428,6 +448,7 @@ button {
   align-items: center;
   gap: 10px;
   text-align: left;
+  min-width: 0;
 }
 
 .product-thumb {
@@ -1149,4 +1170,101 @@ button {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* ---------- Variant editor (เบอร์/ไซส์) ---------- */
+
+.variant-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.variant-row-card {
+  background: var(--paper);
+  border-radius: var(--radius-s);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.variant-row-top {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.variant-input {
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 9px 10px;
+  min-width: 0;
+  background: var(--surface);
+}
+
+.small-checkbox {
+  font-size: 0.82rem;
+}
+
+/* ---------- Variant list (display) ---------- */
+
+.variant-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.variant-item {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+}
+
+.variant-item-head {
+  width: 100%;
+  border: none;
+  background: var(--surface);
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.variant-item-body {
+  padding: 10px 12px;
+  border-top: 1px dashed var(--line);
+  background: var(--paper);
+}
+
+/* ---------- Bulk selection bar ---------- */
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--dark);
+  color: white;
+  border-radius: var(--radius-m);
+  padding: 10px 12px;
+}
+
+.selection-bar select {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 8px 10px;
+  flex: 1;
+  min-width: 140px;
+}
+
+.selection-bar .count {
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
 }

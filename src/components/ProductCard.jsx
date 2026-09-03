@@ -3,17 +3,52 @@ import PriceLadder from './PriceLadder'
 import PriceHistory from './PriceHistory'
 import BestPriceCalculator from './BestPriceCalculator'
 import CostMargin from './CostMargin'
+import VariantList from './VariantList'
+import { formatBaht } from '../utils/format'
 import { useAuth } from '../context/AuthContext'
 
-export default function ProductCard({ product, onEdit, onDelete, onDuplicate, onStockChange }) {
+export default function ProductCard({
+  product,
+  onEdit,
+  onDelete,
+  onDuplicate,
+  onStockChange,
+  selectable,
+  selected,
+  onToggleSelect
+}) {
   const { profile } = useAuth()
   const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
   const [open, setOpen] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [showCalc, setShowCalc] = useState(false)
   const [showCost, setShowCost] = useState(false)
+
+  const hasVariants = product.variants?.length > 0
+  const hasSharedPrice = product.levels?.some((l) => Number(l.price) > 0)
   const cheapest = product.levels?.[product.levels.length - 1]
-  const hasPrice = product.levels?.some((l) => Number(l.price) > 0)
+
+  let headerPill = null
+  if (hasSharedPrice) {
+    headerPill = (
+      <span className="status-pill ready">
+        ฿{formatBaht(cheapest.price)} / {cheapest.unitName}
+      </span>
+    )
+  } else if (hasVariants) {
+    const prices = product.variants
+      .map((v) => (v.useOwnPrice ? v.levels : product.levels)?.at(-1)?.price)
+      .map(Number)
+      .filter((p) => p > 0)
+    headerPill =
+      prices.length > 0 ? (
+        <span className="status-pill ready">เริ่มต้น ฿{formatBaht(Math.min(...prices))}</span>
+      ) : (
+        <span className="status-pill pending">ยังไม่ตั้งราคา</span>
+      )
+  } else {
+    headerPill = <span className="status-pill pending">ยังไม่ตั้งราคา</span>
+  }
 
   const hasStock = product.stock !== null && product.stock !== undefined
   const lowStock =
@@ -26,35 +61,48 @@ export default function ProductCard({ product, onEdit, onDelete, onDuplicate, on
     onStockChange(product, next)
   }
 
+  const metaLine = [product.code, product.number, product.size].filter(Boolean).join(' · ')
+
   return (
-    <div className={`product-card ${hasPrice ? '' : 'pending'}`}>
-      <button className="product-card-head" onClick={() => setOpen((o) => !o)}>
-        <div className="product-head-left">
-          {product.image && <img src={product.image} alt={product.name} className="product-thumb" />}
-          <div>
-            <h3>{product.name}</h3>
-            <div className="tag-row">
-              {product.category && <span className="tag">{product.category}</span>}
-              {product.shareEnabled && <span className="tag tag-share">แชร์อยู่</span>}
+    <div className={`product-card ${hasSharedPrice || hasVariants ? '' : 'pending'}`}>
+      <div className="product-card-head">
+        {selectable && (
+          <input
+            type="checkbox"
+            className="select-checkbox"
+            checked={!!selected}
+            onChange={onToggleSelect}
+            onClick={(e) => e.stopPropagation()}
+          />
+        )}
+        <button className="product-card-head-btn" onClick={() => setOpen((o) => !o)}>
+          <div className="product-head-left">
+            {product.image && <img src={product.image} alt={product.name} className="product-thumb" />}
+            <div>
+              <h3>{product.name}</h3>
+              {metaLine && <p className="muted small product-meta">{metaLine}</p>}
+              <div className="tag-row">
+                {product.category && <span className="tag">{product.category}</span>}
+                {product.shareEnabled && <span className="tag tag-share">แชร์อยู่</span>}
+              </div>
             </div>
           </div>
-        </div>
-        <div className="head-right">
-          {hasPrice ? (
-            <span className="status-pill ready">
-              ฿{Number(cheapest.price).toLocaleString('th-TH')} / {cheapest.unitName}
-            </span>
-          ) : (
-            <span className="status-pill pending">ยังไม่ตั้งราคา</span>
-          )}
-          <span className={`chevron ${open ? 'open' : ''}`}>▾</span>
-        </div>
-      </button>
+          <div className="head-right">
+            {headerPill}
+            <span className={`chevron ${open ? 'open' : ''}`}>▾</span>
+          </div>
+        </button>
+      </div>
 
       {open && (
         <div className="product-card-body">
           {product.image && <img src={product.image} alt={product.name} className="product-image-full" />}
-          <PriceLadder levels={product.levels} />
+
+          {hasVariants ? (
+            <VariantList product={product} />
+          ) : (
+            <PriceLadder levels={product.levels} />
+          )}
           {product.note && <p className="note">📝 {product.note}</p>}
 
           {hasStock && (
@@ -76,9 +124,11 @@ export default function ProductCard({ product, onEdit, onDelete, onDuplicate, on
           )}
 
           <div className="card-tool-buttons">
-            <button type="button" className="btn btn-ghost" onClick={() => setShowCalc((s) => !s)}>
-              {showCalc ? 'ซ่อนตัวคำนวณ' : '🧮 คำนวณราคาคุ้มสุด'}
-            </button>
+            {!hasVariants && (
+              <button type="button" className="btn btn-ghost" onClick={() => setShowCalc((s) => !s)}>
+                {showCalc ? 'ซ่อนตัวคำนวณ' : '🧮 คำนวณราคาคุ้มสุด'}
+              </button>
+            )}
             <button type="button" className="btn btn-ghost" onClick={() => setShowHistory((s) => !s)}>
               {showHistory ? 'ซ่อนประวัติราคา' : 'ดูประวัติราคา'}
             </button>
@@ -89,7 +139,7 @@ export default function ProductCard({ product, onEdit, onDelete, onDuplicate, on
             )}
           </div>
 
-          {showCalc && <BestPriceCalculator levels={product.levels} />}
+          {showCalc && !hasVariants && <BestPriceCalculator levels={product.levels} />}
           {showHistory && <PriceHistory productId={product.id} />}
           {showCost && canEdit && <CostMargin productId={product.id} levels={product.levels} />}
 

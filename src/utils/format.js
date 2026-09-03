@@ -15,3 +15,12 @@ export function pricePerBaseUnit(level, levels) {
   if (unitsInBase <= 0) return null
   return price / unitsInBase
 }
+
+// เทียบว่าบันไดราคาสองชุดเหมือนกันหรือไม่ (ไม่สนใจ id ที่สุ่มมา) — ใช้ตอนนำเข้า CSV
+// เพื่อตรวจว่าเบอร์ต่าง ๆ ของสินค้าเดียวกันราคาเท่ากันหมดหรือเปล่า
+export function levelsEqual(a, b) {
+  if (!a || !b || a.length !== b.length) return false
+  return a.every(
+    (l, i) => l.unitName === b[i].unitName && Number(l.price) === Number(b[i].price) && (l.qtyToNext || null) === (b[i].qtyToNext || null)
+  )
+}

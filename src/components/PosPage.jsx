@@ -3,10 +3,21 @@ import { collection, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { db } from '../firebase'
 import { formatBaht } from '../utils/format'
 
+function sellableTiers(product) {
+  if (product.variants?.length) {
+    return product.variants.flatMap((v) => {
+      const levels = v.useOwnPrice ? v.levels : product.levels
+      const label = [v.number, v.size].filter(Boolean).join(' ') || 'ไม่ระบุเบอร์'
+      return (levels || []).map((l) => ({ unitName: l.unitName, price: l.price, variantLabel: label, id: l.id }))
+    })
+  }
+  return (product.levels || []).map((l) => ({ unitName: l.unitName, price: l.price, variantLabel: null, id: l.id }))
+}
+
 export default function PosPage() {
   const [products, setProducts] = useState([])
   const [search, setSearch] = useState('')
-  const [cart, setCart] = useState([]) // [{ productId, name, unitName, price, qty }]
+  const [cart, setCart] = useState([]) // [{ key, name, unitName, price, qty }]
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -23,16 +34,22 @@ export default function PosPage() {
     return products.filter((p) => p.name?.toLowerCase().includes(s)).slice(0, 8)
   }, [products, search])
 
-  const addToCart = (product, level) => {
+  const addToCart = (product, tier) => {
     setCart((c) => {
-      const key = `${product.id}-${level.unitName}`
+      const key = `${product.id}-${tier.variantLabel || ''}-${tier.unitName}`
       const existing = c.find((it) => it.key === key)
       if (existing) {
         return c.map((it) => (it.key === key ? { ...it, qty: it.qty + 1 } : it))
       }
       return [
         ...c,
-        { key, productId: product.id, name: product.name, unitName: level.unitName, price: Number(level.price) || 0, qty: 1 }
+        {
+          key,
+          name: tier.variantLabel ? `${product.name} (${tier.variantLabel})` : product.name,
+          unitName: tier.unitName,
+          price: Number(tier.price) || 0,
+          qty: 1
+        }
       ]
     })
     setSearch('')
@@ -87,9 +104,10 @@ export default function PosPage() {
               <div key={p.id} className="pos-result-item">
                 <span className="pos-result-name">{p.name}</span>
                 <div className="pos-result-tiers">
-                  {(p.levels || []).map((l) => (
-                    <button key={l.id} type="button" className="chip pos-tier-chip" onClick={() => addToCart(p, l)}>
-                      {l.unitName} ฿{formatBaht(l.price)}
+                  {sellableTiers(p).map((t) => (
+                    <button key={`${t.variantLabel || ''}-${t.id}`} type="button" className="chip pos-tier-chip" onClick={() => addToCart(p, t)}>
+                      {t.variantLabel ? `${t.variantLabel} · ` : ''}
+                      {t.unitName} ฿{formatBaht(t.price)}
                     </button>
                   ))}
                 </div>

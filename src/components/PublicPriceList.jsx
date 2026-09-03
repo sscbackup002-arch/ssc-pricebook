@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { db } from '../firebase'
 import PriceLadder from './PriceLadder'
+import VariantList from './VariantList'
 
 export default function PublicPriceList() {
   const [products, setProducts] = useState([])
@@ -53,24 +54,28 @@ export default function PublicPriceList() {
             )}
 
             <div className="product-list">
-              {filtered.map((p) => (
-                <div key={p.id} className="product-card">
-                  <div className="product-card-head" style={{ cursor: 'default' }}>
-                    <div className="product-head-left">
-                      {p.image && <img src={p.image} alt={p.name} className="product-thumb" />}
-                      <div>
-                        <h3>{p.name}</h3>
-                        {p.category && <span className="tag">{p.category}</span>}
+              {filtered.map((p) => {
+                const metaLine = [p.code, p.number, p.size].filter(Boolean).join(' · ')
+                return (
+                  <div key={p.id} className="product-card">
+                    <div className="product-card-head" style={{ cursor: 'default' }}>
+                      <div className="product-head-left">
+                        {p.image && <img src={p.image} alt={p.name} className="product-thumb" />}
+                        <div>
+                          <h3>{p.name}</h3>
+                          {metaLine && <p className="muted small product-meta">{metaLine}</p>}
+                          {p.category && <span className="tag">{p.category}</span>}
+                        </div>
                       </div>
                     </div>
+                    <div className="product-card-body" style={{ borderTop: 'none' }}>
+                      {p.image && <img src={p.image} alt={p.name} className="product-image-full" />}
+                      {p.variants?.length ? <VariantList product={p} /> : <PriceLadder levels={p.levels} />}
+                      {p.note && <p className="note">📝 {p.note}</p>}
+                    </div>
                   </div>
-                  <div className="product-card-body" style={{ borderTop: 'none' }}>
-                    {p.image && <img src={p.image} alt={p.name} className="product-image-full" />}
-                    <PriceLadder levels={p.levels} />
-                    {p.note && <p className="note">📝 {p.note}</p>}
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         </main>
