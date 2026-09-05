@@ -16,6 +16,7 @@ import { db } from '../firebase'
 import ProductCard from './ProductCard'
 import ProductForm from './ProductForm'
 import { useAuth } from '../context/AuthContext'
+import { logActivity } from '../utils/activityLog'
 
 const PUBLIC_FIELDS = ['name', 'category', 'note', 'image', 'levels', 'variants', 'code', 'number', 'size']
 
@@ -55,7 +56,8 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
   useEffect(() => {
     const q = query(collection(db, 'products'), orderBy('name'))
     const unsub = onSnapshot(q, (snap) => {
-      setProducts(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      // ไม่แสดงสินค้าที่อยู่ในถังขยะ (soft-delete) ในหน้ารายการปกติ
+      setProducts(snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => !p.deletedAt))
       setLoading(false)
     })
     return unsub
@@ -108,6 +110,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
       }
       await updateDoc(doc(db, 'products', editing.id), { ...data, updatedAt: serverTimestamp() })
       await syncPublicMirror(editing.id, data)
+      await logActivity({ action: 'update', entityType: 'product', entityName: data.name, profile })
     } else {
       const ref = await addDoc(collection(db, 'products'), {
         ...data,
@@ -115,14 +118,20 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
         updatedAt: serverTimestamp()
       })
       await syncPublicMirror(ref.id, data)
+      await logActivity({ action: 'create', entityType: 'product', entityName: data.name, profile })
     }
     setEditing(null)
   }
 
   const handleDelete = async (product) => {
-    if (confirm(`ลบสินค้า "${product.name}" ใช่หรือไม่?`)) {
-      await deleteDoc(doc(db, 'products', product.id))
+    if (confirm(`ย้ายสินค้า "${product.name}" ไปถังขยะ (กู้คืนได้ภายใน 30 วัน) ใช่หรือไม่?`)) {
+      await updateDoc(doc(db, 'products', product.id), {
+        deletedAt: serverTimestamp(),
+        deletedBy: { name: profile?.name || '', role: profile?.role || '' },
+        updatedAt: serverTimestamp()
+      })
       await deleteDoc(doc(db, 'public_products', product.id)).catch(() => {})
+      await logActivity({ action: 'delete', entityType: 'product', entityName: product.name, profile })
     }
   }
 
@@ -135,11 +144,19 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     })
+    await logActivity({ action: 'duplicate', entityType: 'product', entityName: product.name, profile })
     setEditing({ id: ref.id, ...rest, name: `${product.name} (สำเนา)`, shareEnabled: false })
   }
 
   const handleStockChange = async (product, newStock) => {
     await updateDoc(doc(db, 'products', product.id), { stock: newStock, updatedAt: serverTimestamp() })
+    await logActivity({
+      action: 'stock_change',
+      entityType: 'product',
+      entityName: product.name,
+      profile,
+      details: `${product.stock ?? 0} → ${newStock}`
+    })
   }
 
   const toggleSelect = (id) => {
@@ -166,6 +183,13 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
         batch.update(doc(db, 'products', id), { category: bulkCategory, updatedAt: serverTimestamp() })
       })
       await batch.commit()
+      await logActivity({
+        action: 'bulk_category',
+        entityType: 'product',
+        entityName: `${selectedIds.size} รายการ`,
+        profile,
+        details: `กำหนดหมวดหมู่ "${bulkCategory}"`
+      })
       exitSelectionMode()
     } catch (e) {
       // เงียบไว้ก่อน ปุ่มจะกลับมากดใหม่ได้

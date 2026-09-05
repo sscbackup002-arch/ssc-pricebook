@@ -4,6 +4,7 @@ import CategoriesManager from './CategoriesManager'
 import CsvTools from './CsvTools'
 import BulkPriceTool from './BulkPriceTool'
 import BackupTools from './BackupTools'
+import TrashBin from './TrashBin'
 import { useAuth } from '../context/AuthContext'
 
 export default function SettingsPage({ units, categories }) {
@@ -58,7 +59,7 @@ export default function SettingsPage({ units, categories }) {
       {canEdit && (
         <div className="form-card stack">
           <h3 className="section-title">นำเข้า / ส่งออกสินค้า</h3>
-          <CsvTools />
+          <CsvTools units={units} categories={categories} />
         </div>
       )}
 
@@ -66,6 +67,13 @@ export default function SettingsPage({ units, categories }) {
         <div className="form-card stack">
           <h3 className="section-title">ปรับราคายกแผง</h3>
           <BulkPriceTool categories={categories} />
+        </div>
+      )}
+
+      {canEdit && (
+        <div className="form-card stack">
+          <h3 className="section-title">ถังขยะ</h3>
+          <TrashBin />
         </div>
       )}
 

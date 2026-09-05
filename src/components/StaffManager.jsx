@@ -12,10 +12,13 @@ import {
   updateDoc
 } from 'firebase/firestore'
 import { db } from '../firebase'
+import { useAuth } from '../context/AuthContext'
+import { logActivity } from '../utils/activityLog'
 
 const ROLE_LABEL = { admin: 'แอดมิน', editor: 'คนปรับราคา', guest: 'ดูอย่างเดียว' }
 
 export default function StaffManager() {
+  const { profile } = useAuth()
   const [staff, setStaff] = useState([])
   const [loading, setLoading] = useState(true)
   const [form, setForm] = useState({ name: '', pin: '', role: 'editor' })
@@ -74,14 +77,35 @@ export default function StaffManager() {
           createdAt: serverTimestamp()
         })
         await deleteDoc(doc(db, 'staff', editingPin))
+        await logActivity({
+          action: 'staff_update',
+          entityType: 'staff',
+          entityName: form.name || form.pin,
+          profile,
+          details: `เปลี่ยน PIN เป็น ${form.pin}, สิทธิ์ ${ROLE_LABEL[form.role]}`
+        })
       } else if (editingPin) {
         await updateDoc(doc(db, 'staff', editingPin), { name: form.name, role: form.role })
+        await logActivity({
+          action: 'staff_update',
+          entityType: 'staff',
+          entityName: form.name || form.pin,
+          profile,
+          details: `สิทธิ์ ${ROLE_LABEL[form.role]}`
+        })
       } else {
         await setDoc(doc(db, 'staff', form.pin), {
           name: form.name,
           role: form.role,
           active: true,
           createdAt: serverTimestamp()
+        })
+        await logActivity({
+          action: 'staff_create',
+          entityType: 'staff',
+          entityName: form.name || form.pin,
+          profile,
+          details: `สิทธิ์ ${ROLE_LABEL[form.role]}, PIN ${form.pin}`
         })
       }
       resetForm()
@@ -100,12 +124,20 @@ export default function StaffManager() {
 
   const toggleActive = async (s) => {
     await updateDoc(doc(db, 'staff', s.pin), { active: !s.active })
+    await logActivity({
+      action: 'staff_update',
+      entityType: 'staff',
+      entityName: s.name || s.pin,
+      profile,
+      details: s.active ? 'ปิดใช้งาน' : 'เปิดใช้งาน'
+    })
     load()
   }
 
   const remove = async (s) => {
     if (confirm(`ลบพนักงาน "${s.name || 'ไม่มีชื่อ'}" ใช่หรือไม่?`)) {
       await deleteDoc(doc(db, 'staff', s.pin))
+      await logActivity({ action: 'staff_delete', entityType: 'staff', entityName: s.name || s.pin, profile })
       load()
     }
   }

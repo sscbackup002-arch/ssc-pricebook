@@ -152,7 +152,7 @@ export default function ProductCard({
                 แก้ไข
               </button>
               <button className="btn btn-danger" onClick={() => onDelete(product)}>
-                ลบ
+                ย้ายไปถังขยะ
               </button>
             </div>
           )}

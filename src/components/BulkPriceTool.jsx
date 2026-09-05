@@ -1,8 +1,11 @@
 import { useState } from 'react'
 import { collection, doc, getDocs, query, serverTimestamp, where, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
+import { useAuth } from '../context/AuthContext'
+import { logActivity } from '../utils/activityLog'
 
 export default function BulkPriceTool({ categories }) {
+  const { profile } = useAuth()
   const [category, setCategory] = useState('')
   const [mode, setMode] = useState('percent') // percent | fixed
   const [direction, setDirection] = useState('increase') // increase | decrease
@@ -35,6 +38,7 @@ export default function BulkPriceTool({ categories }) {
       let count = 0
       snap.docs.forEach((d) => {
         const product = d.data()
+        if (product.deletedAt) return
         if (!product.levels?.length) return
         const newLevels = product.levels.map((l) => {
           const price = Number(l.price) || 0
@@ -46,6 +50,13 @@ export default function BulkPriceTool({ categories }) {
         count++
       })
       await batch.commit()
+      await logActivity({
+        action: 'bulk_price',
+        entityType: 'product',
+        entityName: `${count} รายการ (${label})`,
+        profile,
+        details: `${direction === 'increase' ? 'เพิ่ม' : 'ลด'} ${val}${mode === 'percent' ? '%' : ' บาท'}`
+      })
       setStatus(`ปรับราคาสำเร็จ ${count} รายการ`)
       setAmount('')
     } catch (e) {

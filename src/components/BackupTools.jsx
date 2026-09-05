@@ -1,8 +1,11 @@
 import { useRef, useState } from 'react'
 import { collection, doc, getDoc, getDocs, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
+import { useAuth } from '../context/AuthContext'
+import { logActivity } from '../utils/activityLog'
 
 export default function BackupTools() {
+  const { profile } = useAuth()
   const fileRef = useRef(null)
   const [includeStaff, setIncludeStaff] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -99,6 +102,13 @@ export default function BackupTools() {
         }
 
         setStatus(`กู้คืนสำเร็จ ${count} รายการ`)
+        await logActivity({
+          action: 'backup_restore',
+          entityType: 'system',
+          entityName: `${count} รายการ`,
+          profile,
+          details: file.name
+        })
       } catch (e) {
         setStatus('ไฟล์ไม่ถูกต้อง หรือเกิดข้อผิดพลาด: ' + e.message)
       }

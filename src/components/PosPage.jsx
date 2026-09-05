@@ -1,24 +1,68 @@
 import { useEffect, useMemo, useState } from 'react'
-import { collection, onSnapshot, orderBy, query } from 'firebase/firestore'
+import {
+  Timestamp,
+  addDoc,
+  collection,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  where
+} from 'firebase/firestore'
 import { db } from '../firebase'
 import { formatBaht } from '../utils/format'
+import { baseUnitsPerLevel } from '../utils/priceOptimizer'
+import { useAuth } from '../context/AuthContext'
 
 function sellableTiers(product) {
   if (product.variants?.length) {
     return product.variants.flatMap((v) => {
       const levels = v.useOwnPrice ? v.levels : product.levels
+      const sizes = baseUnitsPerLevel(levels || [])
       const label = [v.number, v.size].filter(Boolean).join(' ') || 'ไม่ระบุเบอร์'
-      return (levels || []).map((l) => ({ unitName: l.unitName, price: l.price, variantLabel: label, id: l.id }))
+      return (levels || []).map((l, i) => ({
+        unitName: l.unitName,
+        price: l.price,
+        variantLabel: label,
+        id: l.id,
+        productId: product.id,
+        baseUnitsPerUnit: sizes[i],
+        tracksStock: product.stock !== null && product.stock !== undefined
+      }))
     })
   }
-  return (product.levels || []).map((l) => ({ unitName: l.unitName, price: l.price, variantLabel: null, id: l.id }))
+  const sizes = baseUnitsPerLevel(product.levels || [])
+  return (product.levels || []).map((l, i) => ({
+    unitName: l.unitName,
+    price: l.price,
+    variantLabel: null,
+    id: l.id,
+    productId: product.id,
+    baseUnitsPerUnit: sizes[i],
+    tracksStock: product.stock !== null && product.stock !== undefined
+  }))
+}
+
+function startOfToday() {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  return d
 }
 
 export default function PosPage() {
+  const { profile } = useAuth()
+  const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
   const [products, setProducts] = useState([])
   const [search, setSearch] = useState('')
-  const [cart, setCart] = useState([]) // [{ key, name, unitName, price, qty }]
+  const [cart, setCart] = useState([]) // [{ key, productId, baseUnitsPerUnit, tracksStock, name, unitName, price, qty }]
   const [copied, setCopied] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveMsg, setSaveMsg] = useState('')
+
+  const [showToday, setShowToday] = useState(false)
+  const [todaySales, setTodaySales] = useState([])
 
   useEffect(() => {
     const q = query(collection(db, 'products'), orderBy('name'))
@@ -27,6 +71,20 @@ export default function PosPage() {
     })
     return unsub
   }, [])
+
+  useEffect(() => {
+    if (!showToday || !canEdit) return
+    const q = query(
+      collection(db, 'sales'),
+      where('createdAt', '>=', Timestamp.fromDate(startOfToday())),
+      orderBy('createdAt', 'desc')
+    )
+    const unsub = onSnapshot(q, (snap) => {
+      setTodaySales(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+    })
+    return unsub
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showToday])
 
   const results = useMemo(() => {
     const s = search.trim().toLowerCase()
@@ -45,6 +103,9 @@ export default function PosPage() {
         ...c,
         {
           key,
+          productId: tier.productId,
+          baseUnitsPerUnit: tier.baseUnitsPerUnit,
+          tracksStock: tier.tracksStock,
           name: tier.variantLabel ? `${product.name} (${tier.variantLabel})` : product.name,
           unitName: tier.unitName,
           price: Number(tier.price) || 0,
@@ -53,6 +114,7 @@ export default function PosPage() {
       ]
     })
     setSearch('')
+    setSaveMsg('')
   }
 
   const updateQty = (key, qty) => {
@@ -64,7 +126,10 @@ export default function PosPage() {
   }
 
   const removeItem = (key) => setCart((c) => c.filter((it) => it.key !== key))
-  const clearCart = () => setCart([])
+  const clearCart = () => {
+    setCart([])
+    setSaveMsg('')
+  }
 
   const total = cart.reduce((sum, it) => sum + it.price * it.qty, 0)
 
@@ -84,12 +149,79 @@ export default function PosPage() {
     }
   }
 
+  const saveSale = async () => {
+    if (cart.length === 0) return
+    setSaving(true)
+    setSaveMsg('')
+    try {
+      await addDoc(collection(db, 'sales'), {
+        items: cart.map((it) => ({
+          productId: it.productId || null,
+          name: it.name,
+          unitName: it.unitName,
+          price: it.price,
+          qty: it.qty
+        })),
+        total,
+        createdAt: serverTimestamp(),
+        soldByName: profile?.name || '',
+        soldByRole: profile?.role || ''
+      })
+
+      for (const it of cart) {
+        if (!it.tracksStock || !it.productId || !it.baseUnitsPerUnit) continue
+        const ref = doc(db, 'products', it.productId)
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref)
+          if (!snap.exists()) return
+          const current = Number(snap.data().stock ?? 0)
+          const deduct = it.qty * it.baseUnitsPerUnit
+          tx.update(ref, { stock: Math.max(0, current - deduct), updatedAt: serverTimestamp() })
+        })
+      }
+
+      setSaveMsg('✓ บันทึกการขายแล้ว ตัดสต็อกอัตโนมัติแล้ว')
+      clearCart()
+    } catch (e) {
+      setSaveMsg('เกิดข้อผิดพลาด: ' + e.message)
+    }
+    setSaving(false)
+  }
+
+  const todayTotal = todaySales.reduce((sum, s) => sum + (s.total || 0), 0)
+
   return (
     <div className="page">
       <div className="page-head">
         <h2>คิดเงิน</h2>
+        {canEdit && (
+          <button type="button" className="btn btn-ghost" onClick={() => setShowToday((s) => !s)}>
+            📊 ยอดขายวันนี้
+          </button>
+        )}
       </div>
-      <p className="muted small">เครื่องมือรวมยอดหน้าร้าน ไม่มีการบันทึกข้อมูลลงระบบ</p>
+      <p className="muted small">
+        {canEdit ? 'กด "บันทึกการขาย" เพื่อเก็บยอดขายและตัดสต็อกอัตโนมัติ' : 'เครื่องมือคำนวณยอด ดูอย่างเดียว'}
+      </p>
+
+      {showToday && canEdit && (
+        <div className="form-card stack">
+          <div className="calc-total">
+            <span>ยอดขายวันนี้ ({todaySales.length} บิล)</span>
+            <span>฿{formatBaht(todayTotal)}</span>
+          </div>
+          {todaySales.length === 0 && <p className="muted small">ยังไม่มีการขายวันนี้</p>}
+          {todaySales.map((s) => (
+            <div key={s.id} className="calc-line">
+              <span>
+                {s.createdAt?.toDate ? s.createdAt.toDate().toLocaleTimeString('th-TH') : ''} ·{' '}
+                {s.items?.length || 0} รายการ
+              </span>
+              <span>฿{formatBaht(s.total)}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="pos-search-wrap">
         <input
@@ -105,7 +237,12 @@ export default function PosPage() {
                 <span className="pos-result-name">{p.name}</span>
                 <div className="pos-result-tiers">
                   {sellableTiers(p).map((t) => (
-                    <button key={`${t.variantLabel || ''}-${t.id}`} type="button" className="chip pos-tier-chip" onClick={() => addToCart(p, t)}>
+                    <button
+                      key={`${t.variantLabel || ''}-${t.id}`}
+                      type="button"
+                      className="chip pos-tier-chip"
+                      onClick={() => addToCart(p, t)}
+                    >
                       {t.variantLabel ? `${t.variantLabel} · ` : ''}
                       {t.unitName} ฿{formatBaht(t.price)}
                     </button>
@@ -153,6 +290,8 @@ export default function PosPage() {
             <span>฿{formatBaht(total)}</span>
           </div>
 
+          {saveMsg && <p className="muted small">{saveMsg}</p>}
+
           <div className="form-actions">
             <button type="button" className="btn btn-ghost" onClick={clearCart}>
               ล้างบิล
@@ -160,9 +299,14 @@ export default function PosPage() {
             <button type="button" className="btn btn-ghost" onClick={copyReceipt}>
               {copied ? '✓ คัดลอกแล้ว' : 'คัดลอกใบเสร็จ'}
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => window.print()}>
+            <button type="button" className="btn btn-ghost" onClick={() => window.print()}>
               พิมพ์ใบเสร็จ
             </button>
+            {canEdit && (
+              <button type="button" className="btn btn-primary" onClick={saveSale} disabled={saving}>
+                {saving ? 'กำลังบันทึก...' : '✅ บันทึกการขาย'}
+              </button>
+            )}
           </div>
         </div>
       )}

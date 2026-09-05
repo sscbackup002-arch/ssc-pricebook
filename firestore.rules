@@ -48,7 +48,10 @@ service cloud.firestore {
 
     match /products/{productId} {
       allow read: if hasSession();
-      allow create, update, delete: if isEditor();
+      allow create, update: if isEditor();
+      // ลบถาวรจริง ๆ (จากถังขยะ) เฉพาะแอดมินเท่านั้น — การ "ลบ" ปกติของ editor คือ soft-delete
+      // (แค่ update ฟิลด์ deletedAt) ซึ่งอยู่ภายใต้สิทธิ์ update ด้านบนอยู่แล้ว
+      allow delete: if isAdmin();
 
       match /history/{historyId} {
         allow read: if hasSession();
@@ -78,6 +81,22 @@ service cloud.firestore {
     match /public_products/{productId} {
       allow read: if true;
       allow write: if isEditor();
+    }
+
+    // ยอดขายที่บันทึกจากหน้าคิดเงิน — อ่าน/สร้างได้เฉพาะ editor/admin (ข้อมูลรายได้ถือเป็นความลับทางธุรกิจ)
+    // แก้ไข/ลบไม่ได้เลยแม้แต่แอดมิน เพื่อกันข้อมูลยอดขายเพี้ยนย้อนหลัง
+    match /sales/{saleId} {
+      allow read, create: if isEditor();
+      allow update, delete: if false;
+    }
+
+    // บันทึกกิจกรรมพนักงาน (audit log) — editor/admin เขียนได้ตอนทำรายการต่าง ๆ
+    // แต่อ่าน/ดูประวัติทั้งหมดได้เฉพาะแอดมิน (เป็นเครื่องมือตรวจสอบของแอดมิน)
+    // แก้ไข/ลบไม่ได้เลย เพื่อไม่ให้ประวัติถูกแก้ย้อนหลัง
+    match /activity_log/{logId} {
+      allow read: if isAdmin();
+      allow create: if isEditor();
+      allow update, delete: if false;
     }
   }
 }

@@ -1268,3 +1268,41 @@ button {
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* ---------- Activity log ---------- */
+
+.log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.log-item {
+  background: var(--paper);
+  border-radius: var(--radius-s);
+  padding: 10px 12px;
+}
+
+.log-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 0.88rem;
+}
+
+/* ---------- CSV import preview ---------- */
+
+.csv-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--paper);
+  border-radius: var(--radius-s);
+  padding: 10px 12px;
+}
+
+.csv-preview-row {
+  font-size: 0.88rem;
+  color: var(--ink-soft);
+}

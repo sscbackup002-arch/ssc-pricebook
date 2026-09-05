@@ -9,6 +9,7 @@ import SettingsPage from './components/SettingsPage'
 import StaffManager from './components/StaffManager'
 import PosPage from './components/PosPage'
 import PublicPriceList from './components/PublicPriceList'
+import ActivityLogPage from './components/ActivityLogPage'
 
 const TODAY = new Date().toLocaleDateString('th-TH', {
   weekday: 'long',
@@ -99,7 +100,17 @@ export default function App() {
           )}
           {tab === 'pos' && <PosPage />}
           {tab === 'settings' && <SettingsPage units={units} categories={categories} />}
-          {tab === 'staff' && isAdmin && <StaffManager />}
+          {tab === 'staff' && isAdmin && (
+            <div className="stack">
+              <StaffManager />
+              <div className="page">
+                <div className="page-head">
+                  <h2>ประวัติกิจกรรม</h2>
+                </div>
+                <ActivityLogPage />
+              </div>
+            </div>
+          )}
           {tab === 'account' && (
             <div className="page">
               <div className="page-head">

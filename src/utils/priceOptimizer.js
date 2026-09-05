@@ -3,7 +3,7 @@
 // นิดหน่อยกลับถูกกว่าซื้อของเล็กให้พอดีเป๊ะ ฟังก์ชันนี้จะหาทางที่ถูกที่สุดให้จริง ๆ
 
 // คำนวณว่า 1 หน่วยของแต่ละ level เท่ากับกี่หน่วยฐาน (level สุดท้าย = หน่วยฐาน เสมอ)
-function baseUnitsPerLevel(levels) {
+export function baseUnitsPerLevel(levels) {
   const sizes = new Array(levels.length)
   sizes[levels.length - 1] = 1
   for (let i = levels.length - 2; i >= 0; i--) {
