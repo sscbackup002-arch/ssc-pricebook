@@ -17,6 +17,7 @@ import ProductCard from './ProductCard'
 import ProductForm from './ProductForm'
 import { useAuth } from '../context/AuthContext'
 import { logActivity } from '../utils/activityLog'
+import { categoriesOf, collectNewNames, unitsOf } from '../utils/productTaxonomy'
 
 const PUBLIC_FIELDS = ['name', 'category', 'note', 'image', 'levels', 'variants', 'code', 'number', 'size']
 
@@ -97,6 +98,19 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
     return sorted
   }, [products, search, categoryFilter, sortBy, lowStockOnly])
 
+  // หน่วย/หมวดหมู่ใหม่ที่พิมพ์เข้ามาตอนเพิ่ม/แก้ไขสินค้าด้วยมือ (ไม่ได้เลือกจากรายการเดิม)
+  // จะถูกเพิ่มเข้าคลังหน่วย/หมวดหมู่ให้อัตโนมัติ เหมือนตอนนำเข้าไฟล์ Excel/CSV
+  const syncNewTaxonomy = async (data) => {
+    const newUnitNames = collectNewNames([data], savedUnits?.map((u) => u.name), unitsOf)
+    const newCategoryNames = collectNewNames([data], savedCategories?.map((c) => c.name), categoriesOf)
+    for (const name of newUnitNames) {
+      await addDoc(collection(db, 'units'), { name, createdAt: serverTimestamp() })
+    }
+    for (const name of newCategoryNames) {
+      await addDoc(collection(db, 'categories'), { name, createdAt: serverTimestamp() })
+    }
+  }
+
   const handleSubmit = async (data) => {
     if (editing?.id) {
       const priceChanged = JSON.stringify(editing.levels) !== JSON.stringify(data.levels)
@@ -110,6 +124,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
       }
       await updateDoc(doc(db, 'products', editing.id), { ...data, updatedAt: serverTimestamp() })
       await syncPublicMirror(editing.id, data)
+      await syncNewTaxonomy(data)
       await logActivity({ action: 'update', entityType: 'product', entityName: data.name, profile })
     } else {
       const ref = await addDoc(collection(db, 'products'), {
@@ -118,6 +133,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
         updatedAt: serverTimestamp()
       })
       await syncPublicMirror(ref.id, data)
+      await syncNewTaxonomy(data)
       await logActivity({ action: 'create', entityType: 'product', entityName: data.name, profile })
     }
     setEditing(null)

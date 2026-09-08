@@ -5,6 +5,7 @@ import { addDoc, collection, getDocs, serverTimestamp } from 'firebase/firestore
 import { db } from '../firebase'
 import { levelsEqual } from '../utils/format'
 import { buildHeaderMap, hasRequiredColumns, rowFromRaw } from '../utils/importParser'
+import { categoriesOf, collectNewNames, unitsOf } from '../utils/productTaxonomy'
 
 function levelsToRowFields(levels, maxLevels) {
   const row = {}
@@ -105,30 +106,6 @@ function productToRows(product, maxLevels) {
   return [
     { ...base, เบอร์: product.number || '', ขนาด: product.size || '', ...levelsToRowFields(product.levels, maxLevels) }
   ]
-}
-
-function collectNewNames(products, existingNames, pick) {
-  const existing = new Set((existingNames || []).map((n) => n.trim()))
-  const found = new Set()
-  products.forEach((p) => {
-    pick(p).forEach((name) => {
-      const trimmed = (name || '').trim()
-      if (trimmed && !existing.has(trimmed)) found.add(trimmed)
-    })
-  })
-  return [...found]
-}
-
-function categoriesOf(product) {
-  return [product.category]
-}
-
-function unitsOf(product) {
-  const names = (product.levels || []).map((l) => l.unitName)
-  ;(product.variants || []).forEach((v) => {
-    if (v.useOwnPrice) (v.levels || []).forEach((l) => names.push(l.unitName))
-  })
-  return names
 }
 
 // อ่านไฟล์ .xlsx / .xls / .csv ทั้งหมดด้วยไลบรารีเดียว (SheetJS) เพื่อรองรับไฟล์ Excel จริง ๆ
