@@ -3,6 +3,7 @@ import { collection, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { db } from '../firebase'
 import PriceLadder from './PriceLadder'
 import VariantList from './VariantList'
+import ProductGallery from './ProductGallery'
 
 export default function PublicPriceList() {
   const [products, setProducts] = useState([])
@@ -60,7 +61,9 @@ export default function PublicPriceList() {
                   <div key={p.id} className="product-card">
                     <div className="product-card-head" style={{ cursor: 'default' }}>
                       <div className="product-head-left">
-                        {p.image && <img src={p.image} alt={p.name} className="product-thumb" />}
+                        {(p.images?.[0] || p.image) && (
+                          <img src={p.images?.[0] || p.image} alt={p.name} className="product-thumb" />
+                        )}
                         <div>
                           <h3>{p.name}</h3>
                           {metaLine && <p className="muted small product-meta">{metaLine}</p>}
@@ -69,7 +72,7 @@ export default function PublicPriceList() {
                       </div>
                     </div>
                     <div className="product-card-body" style={{ borderTop: 'none' }}>
-                      {p.image && <img src={p.image} alt={p.name} className="product-image-full" />}
+                      <ProductGallery product={p} />
                       {p.variants?.length ? <VariantList product={p} /> : <PriceLadder levels={p.levels} />}
                       {p.note && <p className="note">📝 {p.note}</p>}
                     </div>

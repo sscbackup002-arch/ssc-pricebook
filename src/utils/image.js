@@ -1,8 +1,9 @@
 // บีบอัดรูปฝั่ง client แล้วคืนเป็น data URL (base64) เพื่อเก็บลง Firestore document โดยตรง
 // ไม่ต้องใช้ Firebase Storage — แต่ต้องควบคุมขนาดให้เล็กพอ เพราะ Firestore จำกัด 1 เอกสาร ไม่เกิน ~1MB
-const MAX_DATA_URL_LENGTH = 300000 // ~300KB ต่อรูป เผื่อพื้นที่ให้ฟิลด์อื่นในเอกสารเดียวกัน
+// (ปรับ maxBytes ได้ต่อการเรียกใช้ — ตอนเก็บได้หลายรูปต่อสินค้า ควรบีบให้เล็กลงต่อรูปเพื่อไม่ให้รวมกันเกินโควตา)
+const DEFAULT_MAX_DATA_URL_LENGTH = 220000 // ~220KB ต่อรูป เผื่อพื้นที่ให้เก็บได้หลายรูปต่อสินค้า
 
-export function compressImageFile(file, { maxDimension = 800, startQuality = 0.75 } = {}) {
+export function compressImageFile(file, { maxDimension = 800, startQuality = 0.75, maxBytes = DEFAULT_MAX_DATA_URL_LENGTH } = {}) {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/')) {
       reject(new Error('กรุณาเลือกไฟล์รูปภาพเท่านั้น'))
@@ -34,12 +35,12 @@ export function compressImageFile(file, { maxDimension = 800, startQuality = 0.7
 
         let quality = startQuality
         let dataUrl = canvas.toDataURL('image/jpeg', quality)
-        while (dataUrl.length > MAX_DATA_URL_LENGTH && quality > 0.3) {
+        while (dataUrl.length > maxBytes && quality > 0.3) {
           quality -= 0.1
           dataUrl = canvas.toDataURL('image/jpeg', quality)
         }
 
-        if (dataUrl.length > MAX_DATA_URL_LENGTH) {
+        if (dataUrl.length > maxBytes) {
           reject(new Error('ไฟล์รูปใหญ่เกินไป กรุณาเลือกรูปอื่นหรือถ่ายใหม่ให้เล็กลง'))
           return
         }

@@ -19,7 +19,7 @@ import { useAuth } from '../context/AuthContext'
 import { logActivity } from '../utils/activityLog'
 import { categoriesOf, collectNewNames, unitsOf } from '../utils/productTaxonomy'
 
-const PUBLIC_FIELDS = ['name', 'category', 'note', 'image', 'levels', 'variants', 'code', 'number', 'size']
+const PUBLIC_FIELDS = ['name', 'category', 'note', 'image', 'images', 'levels', 'variants', 'code', 'number', 'size']
 
 async function syncPublicMirror(id, data) {
   if (data.shareEnabled) {

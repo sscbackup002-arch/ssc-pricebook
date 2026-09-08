@@ -4,6 +4,7 @@ import PriceHistory from './PriceHistory'
 import BestPriceCalculator from './BestPriceCalculator'
 import CostMargin from './CostMargin'
 import VariantList from './VariantList'
+import ProductGallery from './ProductGallery'
 import { formatBaht } from '../utils/format'
 import { useAuth } from '../context/AuthContext'
 
@@ -77,7 +78,9 @@ export default function ProductCard({
         )}
         <button className="product-card-head-btn" onClick={() => setOpen((o) => !o)}>
           <div className="product-head-left">
-            {product.image && <img src={product.image} alt={product.name} className="product-thumb" />}
+            {(product.images?.[0] || product.image) && (
+              <img src={product.images?.[0] || product.image} alt={product.name} className="product-thumb" />
+            )}
             <div>
               <h3>{product.name}</h3>
               {metaLine && <p className="muted small product-meta">{metaLine}</p>}
@@ -96,7 +99,7 @@ export default function ProductCard({
 
       {open && (
         <div className="product-card-body">
-          {product.image && <img src={product.image} alt={product.name} className="product-image-full" />}
+          <ProductGallery product={product} />
 
           {hasVariants ? (
             <VariantList product={product} />

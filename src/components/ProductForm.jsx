@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import UnitTierEditor, { emptyLevel } from './UnitTierEditor'
 import VariantEditor from './VariantEditor'
-import { compressImageFile } from '../utils/image'
+import ImageGallery from './ImageGallery'
 
 function cleanLevelList(levels) {
   return levels.map((l, i) => ({
@@ -21,36 +21,16 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
   const [size, setSize] = useState(initial?.size || '')
   const [levels, setLevels] = useState(initial?.levels?.length ? initial.levels : [emptyLevel()])
   const [variants, setVariants] = useState(initial?.variants || [])
-  const [image, setImage] = useState(initial?.image || null)
-  const [imageBusy, setImageBusy] = useState(false)
-  const [imageError, setImageError] = useState('')
+  // รองรับข้อมูลเก่าที่เคยเก็บรูปเดียวไว้ในฟิลด์ image (ไม่มี images) ให้ย้ายมาเป็นรูปแรกในแกลเลอรีให้อัตโนมัติ
+  const [images, setImages] = useState(
+    initial?.images?.length ? initial.images : initial?.image ? [initial.image] : []
+  )
   const [stock, setStock] = useState(initial?.stock ?? '')
   const [lowStockThreshold, setLowStockThreshold] = useState(initial?.lowStockThreshold ?? '')
   const [shareEnabled, setShareEnabled] = useState(initial?.shareEnabled || false)
   const [saving, setSaving] = useState(false)
-  const fileRef = useRef(null)
 
   const hasVariants = variants.length > 0
-
-  const handleImagePick = async (e) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setImageError('')
-    setImageBusy(true)
-    try {
-      const dataUrl = await compressImageFile(file)
-      setImage(dataUrl)
-    } catch (err) {
-      setImageError(err.message || 'อัปโหลดรูปไม่สำเร็จ')
-    }
-    setImageBusy(false)
-    if (fileRef.current) fileRef.current.value = ''
-  }
-
-  const removeImage = () => {
-    setImage(null)
-    setImageError('')
-  }
 
   const submit = async (e) => {
     e.preventDefault()
@@ -73,7 +53,8 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
       size: hasVariants ? '' : size.trim(),
       levels: cleanLevelList(levels),
       variants: cleanVariants,
-      image: image || null,
+      images,
+      image: images[0] || null, // เก็บรูปหลักซ้ำไว้ในฟิลด์เดิมด้วย เผื่อโค้ด/ข้อมูลส่วนอื่นยังอ้างอิงอยู่
       stock: stock === '' ? null : Number(stock),
       lowStockThreshold: lowStockThreshold === '' ? null : Number(lowStockThreshold),
       shareEnabled
@@ -96,28 +77,7 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
 
       <div className="field">
         <span>รูปสินค้า (ถ้ามี)</span>
-        {image ? (
-          <div className="image-preview-wrap">
-            <img src={image} alt="ตัวอย่างรูปสินค้า" className="image-preview" />
-            <button type="button" className="btn btn-ghost" onClick={removeImage} disabled={imageBusy}>
-              ลบรูป
-            </button>
-          </div>
-        ) : (
-          <label className="btn btn-ghost image-upload-label">
-            {imageBusy ? 'กำลังประมวลผลรูป...' : '📷 เลือกรูปสินค้า'}
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              onChange={handleImagePick}
-              style={{ display: 'none' }}
-              disabled={imageBusy}
-            />
-          </label>
-        )}
-        {imageError && <p className="error-text">{imageError}</p>}
-        <p className="hint small">รูปจะถูกย่อและบีบอัดอัตโนมัติให้มีขนาดเล็กพอสำหรับจัดเก็บ</p>
+        <ImageGallery images={images} onChange={setImages} />
       </div>
 
       <label className="field">
@@ -197,7 +157,7 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
         <button type="button" className="btn btn-ghost" onClick={onCancel}>
           ยกเลิก
         </button>
-        <button type="submit" className="btn btn-primary" disabled={saving || imageBusy}>
+        <button type="submit" className="btn btn-primary" disabled={saving}>
           {saving ? 'กำลังบันทึก...' : 'บันทึกสินค้า'}
         </button>
       </div>
