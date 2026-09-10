@@ -16,6 +16,7 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
   const [code, setCode] = useState(initial?.code || '')
   const [name, setName] = useState(initial?.name || '')
   const [category, setCategory] = useState(initial?.category || '')
+  const [subCategory, setSubCategory] = useState(initial?.subCategory || '')
   const [note, setNote] = useState(initial?.note || '')
   const [number, setNumber] = useState(initial?.number || '')
   const [size, setSize] = useState(initial?.size || '')
@@ -48,6 +49,7 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
       code: code.trim(),
       name: name.trim(),
       category: category.trim(),
+      subCategory: subCategory.trim(),
       note: note.trim(),
       number: hasVariants ? '' : number.trim(),
       size: hasVariants ? '' : size.trim(),
@@ -80,20 +82,44 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
         <ImageGallery images={images} onChange={setImages} />
       </div>
 
-      <label className="field">
-        <span>หมวดหมู่ (ถ้ามี)</span>
-        <input
-          list="saved-categories"
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          placeholder="เช่น เครื่องเขียน"
-        />
-        <datalist id="saved-categories">
-          {(savedCategories || []).map((c) => (
-            <option key={c.id} value={c.name} />
-          ))}
-        </datalist>
-      </label>
+      <div className="field-row">
+        <label className="field">
+          <span>หมวดหมู่หลัก (ถ้ามี)</span>
+          <input
+            list="saved-main-categories"
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value)
+              setSubCategory('') // เปลี่ยนหมวดหมู่หลักแล้วล้างหมวดหมู่รองเดิมทิ้งเสมอ กันข้อมูลไม่สัมพันธ์กัน
+            }}
+            placeholder="เช่น สีน้ำภายใน"
+          />
+          <datalist id="saved-main-categories">
+            {(savedCategories || [])
+              .filter((c) => !c.parentCategory)
+              .map((c) => (
+                <option key={c.id} value={c.name} />
+              ))}
+          </datalist>
+        </label>
+        <label className="field">
+          <span>หมวดหมู่รอง (ถ้ามี)</span>
+          <input
+            list="saved-sub-categories"
+            value={subCategory}
+            onChange={(e) => setSubCategory(e.target.value)}
+            placeholder="เช่น สูตรอะคริลิก"
+            disabled={!category}
+          />
+          <datalist id="saved-sub-categories">
+            {(savedCategories || [])
+              .filter((c) => c.parentCategory === category)
+              .map((c) => (
+                <option key={c.id} value={c.name} />
+              ))}
+          </datalist>
+        </label>
+      </div>
 
       {!hasVariants && (
         <div className="field-row">

@@ -15,11 +15,27 @@ import {
 import { db } from '../firebase'
 import ProductCard from './ProductCard'
 import ProductForm from './ProductForm'
+import ProductListLayout from './ProductListLayout'
+import ProductGridCard from './ProductGridCard'
+import ProductDetailModal from './ProductDetailModal'
+import CategoryFilter from './CategoryFilter'
 import { useAuth } from '../context/AuthContext'
 import { logActivity } from '../utils/activityLog'
-import { categoriesOf, collectNewNames, unitsOf } from '../utils/productTaxonomy'
+import { collectNewCategoryEntries, collectNewNames, unitsOf } from '../utils/productTaxonomy'
 
-const PUBLIC_FIELDS = ['name', 'category', 'note', 'image', 'images', 'levels', 'variants', 'code', 'number', 'size']
+const PUBLIC_FIELDS = [
+  'name',
+  'category',
+  'subCategory',
+  'note',
+  'image',
+  'images',
+  'levels',
+  'variants',
+  'code',
+  'number',
+  'size'
+]
 
 async function syncPublicMirror(id, data) {
   if (data.shareEnabled) {
@@ -38,10 +54,13 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
-  const [categoryFilter, setCategoryFilter] = useState('')
+  const [mainCategoryFilter, setMainCategoryFilter] = useState('')
+  const [subCategoryFilter, setSubCategoryFilter] = useState('')
   const [sortBy, setSortBy] = useState('name')
   const [lowStockOnly, setLowStockOnly] = useState(false)
   const [editing, setEditing] = useState(null) // null=ไม่แสดงฟอร์ม, {}=เพิ่มใหม่, product=แก้ไข
+  const [viewMode, setViewMode] = useState('grid')
+  const [detailProductId, setDetailProductId] = useState(null) // id สินค้าที่กำลังเปิดดูรายละเอียดในโหมดกริด
 
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState(new Set())
@@ -71,6 +90,10 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
 
   const lowStockCount = useMemo(() => products.filter(isLowStock).length, [products])
 
+  // อ้างอิงสินค้าสดจาก products state เสมอ (ไม่ใช้ snapshot ตอนคลิกเปิด) กันข้อมูลเก่าค้างใน modal
+  // เช่น ถ้าปรับสต็อกในหน้าต่างรายละเอียด ตัวเลขต้องอัปเดตทันทีไม่ใช่ค้างที่ตอนเปิด
+  const detailProduct = detailProductId ? products.find((p) => p.id === detailProductId) || null : null
+
   const filtered = useMemo(() => {
     const s = search.trim().toLowerCase()
     let list = products
@@ -82,8 +105,13 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
           p.code?.toLowerCase().includes(s)
       )
     }
-    if (categoryFilter) {
-      list = list.filter((p) => p.category === categoryFilter)
+    // p.category = หมวดหมู่หลักที่สินค้าถูกตั้งไว้, p.subCategory = หมวดหมู่รอง (ถ้ามี)
+    // กรองแบบ AND: ถ้าตั้งหมวดหมู่หลักไว้ ต้องตรงหมวดหมู่หลัก และถ้าตั้งหมวดหมู่รองไว้ด้วย ต้องตรงทั้งคู่
+    if (mainCategoryFilter) {
+      list = list.filter((p) => p.category === mainCategoryFilter)
+    }
+    if (subCategoryFilter) {
+      list = list.filter((p) => p.subCategory === subCategoryFilter)
     }
     if (lowStockOnly) {
       list = list.filter(isLowStock)
@@ -96,18 +124,22 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
       sorted.sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0))
     }
     return sorted
-  }, [products, search, categoryFilter, sortBy, lowStockOnly])
+  }, [products, search, mainCategoryFilter, subCategoryFilter, sortBy, lowStockOnly])
 
   // หน่วย/หมวดหมู่ใหม่ที่พิมพ์เข้ามาตอนเพิ่ม/แก้ไขสินค้าด้วยมือ (ไม่ได้เลือกจากรายการเดิม)
   // จะถูกเพิ่มเข้าคลังหน่วย/หมวดหมู่ให้อัตโนมัติ เหมือนตอนนำเข้าไฟล์ Excel/CSV
   const syncNewTaxonomy = async (data) => {
     const newUnitNames = collectNewNames([data], savedUnits?.map((u) => u.name), unitsOf)
-    const newCategoryNames = collectNewNames([data], savedCategories?.map((c) => c.name), categoriesOf)
+    const newCategoryEntries = collectNewCategoryEntries([data], savedCategories)
     for (const name of newUnitNames) {
       await addDoc(collection(db, 'units'), { name, createdAt: serverTimestamp() })
     }
-    for (const name of newCategoryNames) {
-      await addDoc(collection(db, 'categories'), { name, createdAt: serverTimestamp() })
+    for (const entry of newCategoryEntries) {
+      await addDoc(collection(db, 'categories'), {
+        name: entry.name,
+        parentCategory: entry.parentCategory,
+        createdAt: serverTimestamp()
+      })
     }
   }
 
@@ -278,14 +310,13 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
       />
 
       <div className="filter-row">
-        <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-          <option value="">ทุกหมวดหมู่</option>
-          {savedCategories?.map((c) => (
-            <option key={c.id} value={c.name}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+        <CategoryFilter
+          categories={savedCategories}
+          mainValue={mainCategoryFilter}
+          subValue={subCategoryFilter}
+          onMainChange={setMainCategoryFilter}
+          onSubChange={setSubCategoryFilter}
+        />
         <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
           <option value="name">เรียง: ชื่อ ก-ฮ</option>
           <option value="priceAsc">เรียง: ราคาต่ำ-สูง</option>
@@ -312,21 +343,43 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
         </div>
       )}
 
-      <div className="product-list">
-        {filtered.map((p) => (
-          <ProductCard
-            key={p.id}
-            product={p}
-            onEdit={setEditing}
-            onDelete={handleDelete}
-            onDuplicate={handleDuplicate}
-            onStockChange={handleStockChange}
-            selectable={selectionMode}
-            selected={selectedIds.has(p.id)}
-            onToggleSelect={() => toggleSelect(p.id)}
-          />
-        ))}
-      </div>
+      <ProductListLayout viewMode={viewMode} onViewModeChange={setViewMode}>
+        {filtered.map((p) =>
+          viewMode === 'grid' ? (
+            <ProductGridCard
+              key={p.id}
+              product={p}
+              onOpen={(prod) => setDetailProductId(prod.id)}
+              selectable={selectionMode}
+              selected={selectedIds.has(p.id)}
+              onToggleSelect={() => toggleSelect(p.id)}
+            />
+          ) : (
+            <ProductCard
+              key={p.id}
+              product={p}
+              onEdit={setEditing}
+              onDelete={handleDelete}
+              onDuplicate={handleDuplicate}
+              onStockChange={handleStockChange}
+              selectable={selectionMode}
+              selected={selectedIds.has(p.id)}
+              onToggleSelect={() => toggleSelect(p.id)}
+            />
+          )
+        )}
+      </ProductListLayout>
+
+      {detailProduct && (
+        <ProductDetailModal
+          product={detailProduct}
+          onClose={() => setDetailProductId(null)}
+          onEdit={setEditing}
+          onDelete={handleDelete}
+          onDuplicate={handleDuplicate}
+          onStockChange={handleStockChange}
+        />
+      )}
     </div>
   )
 }

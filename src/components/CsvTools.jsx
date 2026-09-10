@@ -5,7 +5,7 @@ import { addDoc, collection, getDocs, serverTimestamp } from 'firebase/firestore
 import { db } from '../firebase'
 import { levelsEqual } from '../utils/format'
 import { buildHeaderMap, hasRequiredColumns, rowFromRaw } from '../utils/importParser'
-import { categoriesOf, collectNewNames, unitsOf } from '../utils/productTaxonomy'
+import { collectNewCategoryEntries, collectNewNames, unitsOf } from '../utils/productTaxonomy'
 
 function levelsToRowFields(levels, maxLevels) {
   const row = {}
@@ -221,11 +221,15 @@ export default function CsvTools({ units, categories }) {
     setStatus('กำลังนำเข้า...')
     try {
       const { products } = preview
-      const newCategoryNames = collectNewNames(products, categories?.map((c) => c.name), categoriesOf)
+      const newCategoryEntries = collectNewCategoryEntries(products, categories)
       const newUnitNames = collectNewNames(products, units?.map((u) => u.name), unitsOf)
 
-      for (const name of newCategoryNames) {
-        await addDoc(collection(db, 'categories'), { name, createdAt: serverTimestamp() })
+      for (const entry of newCategoryEntries) {
+        await addDoc(collection(db, 'categories'), {
+          name: entry.name,
+          parentCategory: entry.parentCategory,
+          createdAt: serverTimestamp()
+        })
       }
       for (const name of newUnitNames) {
         await addDoc(collection(db, 'units'), { name, createdAt: serverTimestamp() })
@@ -242,7 +246,7 @@ export default function CsvTools({ units, categories }) {
       }
 
       const extras = []
-      if (newCategoryNames.length) extras.push(`เพิ่มหมวดหมู่ใหม่ ${newCategoryNames.length} รายการ`)
+      if (newCategoryEntries.length) extras.push(`เพิ่มหมวดหมู่ใหม่ ${newCategoryEntries.length} รายการ`)
       if (newUnitNames.length) extras.push(`เพิ่มหน่วยใหม่ ${newUnitNames.length} รายการ`)
       setStatus(`นำเข้าสำเร็จ ${count} รายการ${extras.length ? ' — ' + extras.join(', ') : ''}`)
       resetImport()

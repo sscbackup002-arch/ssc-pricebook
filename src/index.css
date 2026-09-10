@@ -394,6 +394,258 @@ button {
   gap: 10px;
 }
 
+/* ---------- Product list layout wrapper (view switcher + grid/list container) ---------- */
+/* Scoped modifier classes only — base .product-list above stays untouched so other places
+   that reuse it (StaffManager, TrashBin) are unaffected. */
+
+.product-list-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.view-toggle {
+  display: inline-flex;
+  align-self: flex-end;
+  background: var(--grey-btn);
+  border-radius: var(--radius-s);
+  padding: 3px;
+  gap: 2px;
+}
+
+.view-toggle-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 6px 10px;
+  border-radius: calc(var(--radius-s) - 2px);
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.view-toggle-btn.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font-weight: 600;
+}
+
+.view-toggle-label {
+  display: none;
+}
+
+@media (min-width: 480px) {
+  .view-toggle-label {
+    display: inline;
+  }
+}
+
+.product-list.view-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.product-list.view-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+@media (min-width: 480px) {
+  .product-list.view-grid {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  }
+}
+
+@media (min-width: 860px) {
+  .product-list.view-grid {
+    /* ที่ความกว้าง .app-content.wide (1160px) จะได้ประมาณ 4-5 คอลัมน์พอดี */
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 14px;
+  }
+}
+
+/* ---------- Grid tile (compact 1:1 catalog card) ---------- */
+/* รูปเต็มกรอบ 1:1 พร้อม overlay ไล่สีเข้มด้านล่างสำหรับชื่อ/รหัส/ราคา — อ่านง่ายไม่ว่าโทนสีรูปจะเป็นแบบไหน
+   เพราะตัวหนังสือมี gradient รองพื้นเสมอ ไม่ต้องแบ่งพื้นที่ระหว่างรูปกับข้อความ รูปเลยดูใหญ่ ไม่ล้นกรอบแน่นอน
+   เพราะทุกอย่างอยู่ในกรอบ overflow:hidden เดียวกัน */
+
+.grid-tile {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: var(--radius-m);
+  overflow: hidden;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+
+.grid-tile.pending {
+  border-color: var(--orange);
+}
+
+.grid-tile-checkbox {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  width: 20px;
+  height: 20px;
+}
+
+.grid-tile-btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.grid-tile-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.grid-tile-image-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--paper);
+}
+
+.grid-tile-placeholder {
+  font-size: 2rem;
+  opacity: 0.3;
+}
+
+.grid-tile-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 20px 10px 8px;
+  background: linear-gradient(to top, rgba(22, 23, 31, 0.88) 0%, rgba(22, 23, 31, 0.5) 60%, rgba(22, 23, 31, 0) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.grid-tile-name {
+  font-size: 0.76rem;
+  font-weight: 600;
+  margin: 0;
+  color: #fff;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.25;
+}
+
+.grid-tile-code {
+  font-size: 0.64rem;
+  color: rgba(255, 255, 255, 0.72);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid-tile-price {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.8rem;
+  color: var(--orange);
+  margin-top: 2px;
+}
+
+.grid-tile-price.pending {
+  color: rgba(255, 255, 255, 0.8);
+  font-weight: 600;
+  font-size: 0.7rem;
+}
+
+/* ---------- Product detail modal (opened from a grid tile) ---------- */
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(22, 23, 31, 0.55);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 50;
+}
+
+@media (min-width: 640px) {
+  .modal-overlay {
+    align-items: center;
+    padding: 20px;
+  }
+}
+
+.modal-panel {
+  background: var(--paper);
+  width: 100%;
+  max-width: 520px;
+  max-height: 88vh;
+  overflow-y: auto;
+  border-radius: var(--radius-l) var(--radius-l) 0 0;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 640px) {
+  .modal-panel {
+    border-radius: var(--radius-l);
+    max-height: 80vh;
+  }
+}
+
+.modal-header {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: 14px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  z-index: 1;
+}
+
+.modal-header h3 {
+  margin: 0 0 2px;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+}
+
+.modal-close {
+  background: var(--grey-btn);
+  flex-shrink: 0;
+}
+
+.modal-body {
+  padding: 16px;
+}
+
+.modal-body .product-card-body {
+  padding: 0;
+  border-top: none;
+}
+
 .product-card {
   background: var(--surface);
   border-radius: var(--radius-m);
@@ -846,6 +1098,10 @@ button {
   .app-content {
     max-width: 760px;
   }
+
+  .app-content.wide {
+    max-width: 1160px;
+  }
 }
 
 /* ---------- Utility ---------- */
@@ -923,8 +1179,8 @@ button {
 /* ---------- Filter row (product list) ---------- */
 
 .filter-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -934,6 +1190,48 @@ button {
   padding: 9px 10px;
   background: var(--surface);
   color: var(--ink);
+  flex: 1;
+  min-width: 140px;
+}
+
+/* ---------- Category filter (main + sub, cascading) ---------- */
+
+.category-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 2;
+  min-width: 220px;
+}
+
+.category-filter-select {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 9px 10px;
+  background: var(--surface);
+  color: var(--ink);
+  flex: 1;
+  min-width: 140px;
+}
+
+/* ---------- Category groups (CategoriesManager) ---------- */
+
+.category-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.category-sub-row {
+  padding-left: 18px;
+  border-left: 2px solid var(--line);
+  margin-left: 6px;
+}
+
+.chip-main {
+  font-weight: 700;
+  background: var(--orange-tint);
+  color: var(--orange-dark);
 }
 
 .low-stock-banner {

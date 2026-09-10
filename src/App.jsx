@@ -82,7 +82,7 @@ export default function App() {
     <div className="app-shell">
       <NavBar tab={tab} setTab={setTab} onAdd={handleAdd} items={navItems} showAdd={canEdit} />
 
-      <div className="app-content">
+      <div className={`app-content ${tab === 'products' ? 'wide' : ''}`}>
         <header className="app-header">
           <div className="brand">
             <span className="brand-mark">฿</span>
