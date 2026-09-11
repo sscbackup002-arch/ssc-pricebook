@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useCallback } from 'react'
 import {
   addDoc,
   collection,
@@ -125,6 +125,23 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
     }
     return sorted
   }, [products, search, mainCategoryFilter, subCategoryFilter, sortBy, lowStockOnly])
+
+  // Pagination / virtualization: basic client-side pagination to limit rendered items
+  const [page, setPage] = useState(1)
+  const [perPage, setPerPage] = useState(30) // tuneable: 20,30,50
+
+  useEffect(() => {
+    // reset to first page when filters/search change
+    setPage(1)
+  }, [filtered])
+
+  const totalItems = filtered.length
+  const totalPages = Math.max(1, Math.ceil(totalItems / perPage))
+
+  const paginated = useMemo(() => {
+    const start = (page - 1) * perPage
+    return filtered.slice(start, start + perPage)
+  }, [filtered, page, perPage])
 
   // หน่วย/หมวดหมู่ใหม่ที่พิมพ์เข้ามาตอนเพิ่ม/แก้ไขสินค้าด้วยมือ (ไม่ได้เลือกจากรายการเดิม)
   // จะถูกเพิ่มเข้าคลังหน่วย/หมวดหมู่ให้อัตโนมัติ เหมือนตอนนำเข้าไฟล์ Excel/CSV
@@ -325,6 +342,27 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
         </select>
       </div>
 
+      {/* Pagination controls */}
+      <div className="flex items-center justify-between gap-4 mt-3 mb-2">
+        <div className="text-sm text-gray-600">
+          แสดง {Math.min((page - 1) * perPage + 1, totalItems)} - {Math.min(page * perPage, totalItems)} จาก {totalItems} รายการ
+        </div>
+        <div className="flex items-center gap-2">
+          <select className="text-sm" value={perPage} onChange={(e) => setPerPage(Number(e.target.value))}>
+            <option value={20}>20/หน้า</option>
+            <option value={30}>30/หน้า</option>
+            <option value={50}>50/หน้า</option>
+          </select>
+          <button className="btn btn-ghost" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1}>
+            ‹ ก่อนหน้า
+          </button>
+          <span className="text-sm">{page} / {totalPages}</span>
+          <button className="btn btn-ghost" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page === totalPages}>
+            ถัดไป ›
+          </button>
+        </div>
+      </div>
+
       {lowStockCount > 0 && (
         <button
           type="button"
@@ -344,7 +382,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
       )}
 
       <ProductListLayout viewMode={viewMode} onViewModeChange={setViewMode}>
-        {filtered.map((p) =>
+        {paginated.map((p) =>
           viewMode === 'grid' ? (
             <ProductGridCard
               key={p.id}

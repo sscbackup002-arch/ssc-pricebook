@@ -12,7 +12,7 @@ const SINGLE_FIELD_ALIASES = {
 
 // คอลัมน์ที่มีเลขต่อท้าย (หน่วย1, ราคา1, ...) — จับคู่จากส่วนที่เหลือหลังตัดเลขออก ไม่จำกัดว่าไปได้กี่ Step
 const LEVEL_FIELD_ALIASES = {
-  unit: ['หน่วย', 'unit'],
+  unit: ['หน่วยนับ', 'หน่วย', 'unit'],
   price: ['ราคา', 'price'],
   qtyToNext: ['จำนวนต่อหน่วยถัดไป', 'จำนวนต่อหน่วย', 'จำนวน', 'qtytonext', 'qty', 'conversion']
 }
@@ -43,6 +43,14 @@ function matchLevelField(normHeader) {
   return null
 }
 
+// Also accept headers like "หน่วยนับ" (no trailing number) as level-1 fields
+function matchLevelFieldNoNumber(normHeader) {
+  for (const [field, aliases] of Object.entries(LEVEL_FIELD_ALIASES)) {
+    if (aliases.some((a) => normalize(a) === normHeader)) return { field, level: 1 }
+  }
+  return null
+}
+
 // วิเคราะห์หัวคอลัมน์ในไฟล์ทั้งหมด คืนค่า map (หัวคอลัมน์เดิม -> ความหมาย) และรายชื่อคอลัมน์ที่จับคู่ไม่ได้
 export function buildHeaderMap(headers) {
   const map = {}
@@ -55,7 +63,8 @@ export function buildHeaderMap(headers) {
       map[h] = { type: 'single', field: single }
       return
     }
-    const lvl = matchLevelField(n)
+    let lvl = matchLevelField(n)
+    if (!lvl) lvl = matchLevelFieldNoNumber(n)
     if (lvl) {
       map[h] = { type: 'level', field: lvl.field, level: lvl.level }
       return

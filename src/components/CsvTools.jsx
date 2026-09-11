@@ -6,6 +6,8 @@ import { db } from '../firebase'
 import { levelsEqual } from '../utils/format'
 import { buildHeaderMap, hasRequiredColumns, rowFromRaw } from '../utils/importParser'
 import { collectNewCategoryEntries, collectNewNames, unitsOf } from '../utils/productTaxonomy'
+import ImportPreviewModal from './ImportPreviewModal'
+import { smartParseFile } from '../utils/smartImporter'
 
 function levelsToRowFields(levels, maxLevels) {
   const row = {}
@@ -125,6 +127,8 @@ export default function CsvTools({ units, categories }) {
   const [stage, setStage] = useState('idle') // idle | preview
   const [fileName, setFileName] = useState('')
   const [preview, setPreview] = useState(null) // { products, totalRows, usableRows, unmatchedHeaders }
+  const [importModalOpen, setImportModalOpen] = useState(false)
+  const [importData, setImportData] = useState(null)
 
   const exportCsv = async () => {
     setBusy(true)
@@ -165,49 +169,15 @@ export default function CsvTools({ units, categories }) {
     setStatus('')
     setBusy(true)
     try {
-      const rawRows = await readRowsFromFile(file)
-      if (!rawRows.length) {
-        setStatus('ไม่พบข้อมูลในไฟล์ — ตรวจว่าไฟล์มีแถวข้อมูลอยู่จริง และแถวแรกเป็นหัวคอลัมน์')
-        setBusy(false)
-        if (fileRef.current) fileRef.current.value = ''
-        return
-      }
+      // Fetch existing products to help detect updates
+      const snap = await getDocs(collection(db, 'products'))
+      const existingProducts = snap.docs.map((d) => ({ sku: d.data().sku }))
 
-      const headers = Object.keys(rawRows[0])
-      const { map, unmatched } = buildHeaderMap(headers)
-      const req = hasRequiredColumns(map)
-
-      if (!req.ok) {
-        const missing = [!req.hasName && 'ชื่อสินค้า', !req.hasUnit && 'หน่วย (เช่น หน่วย1)'].filter(Boolean)
-        setStatus(
-          `หาคอลัมน์ที่จำเป็นไม่เจอ: ${missing.join(', ')} — คอลัมน์ที่เจอในไฟล์คือ: ${headers.join(', ')}`
-        )
-        setBusy(false)
-        if (fileRef.current) fileRef.current.value = ''
-        return
-      }
-
-      const canonicalRows = rawRows.map((r) => rowFromRaw(r, map))
-      const usableRows = canonicalRows.filter((r) => r.name && r.levels.length > 0)
-      const products = groupRows(usableRows)
-
-      if (products.length === 0) {
-        setStatus(
-          `อ่านไฟล์ได้ ${rawRows.length} แถว แต่ไม่มีแถวไหนมีทั้งชื่อสินค้าและราคาครบ — ตรวจว่าคอลัมน์ราคามีตัวเลขจริง และคอลัมน์ชื่อสินค้าไม่ว่าง`
-        )
-        setBusy(false)
-        if (fileRef.current) fileRef.current.value = ''
-        return
-      }
-
-      setPreview({
-        products,
-        totalRows: rawRows.length,
-        usableRows: usableRows.length,
-        unmatchedHeaders: unmatched
-      })
+      const parsed = await smartParseFile(file, existingProducts)
+      // parsed: { detectedColumns, products, categories, summary }
+      setImportData(parsed)
       setFileName(file.name)
-      setStage('preview')
+      setImportModalOpen(true)
     } catch (err) {
       setStatus('อ่านไฟล์ไม่สำเร็จ: ' + err.message)
     }
@@ -215,14 +185,26 @@ export default function CsvTools({ units, categories }) {
     if (fileRef.current) fileRef.current.value = ''
   }
 
-  const confirmImport = async () => {
-    if (!preview) return
+  const confirmImport = async (data) => {
+    const previewData = data || importData
+    if (!previewData && !preview) return
     setBusy(true)
     setStatus('กำลังนำเข้า...')
     try {
-      const { products } = preview
-      const newCategoryEntries = collectNewCategoryEntries(products, categories)
-      const newUnitNames = collectNewNames(products, units?.map((u) => u.name), unitsOf)
+      const products = (previewData && previewData.products) || (preview && preview.products)
+
+      // Map products to shapes expected by productTaxonomy helpers
+      const mappedForTax = products.map((p) => ({
+        category: p.main_category || p.category,
+        subCategory: p.sub_category || p.subCategory,
+        units: p.units || p.levels || []
+      }))
+
+      const existingCategoryList = categories || []
+      const existingUnitNames = units?.map((u) => u.name) || []
+
+      const newCategoryEntries = collectNewCategoryEntries(mappedForTax, existingCategoryList)
+      const newUnitNames = collectNewNames(mappedForTax, existingUnitNames, (p) => (p.units || []).map((u) => u.unit || u.unitName))
 
       for (const entry of newCategoryEntries) {
         await addDoc(collection(db, 'categories'), {
@@ -249,6 +231,8 @@ export default function CsvTools({ units, categories }) {
       if (newCategoryEntries.length) extras.push(`เพิ่มหมวดหมู่ใหม่ ${newCategoryEntries.length} รายการ`)
       if (newUnitNames.length) extras.push(`เพิ่มหน่วยใหม่ ${newUnitNames.length} รายการ`)
       setStatus(`นำเข้าสำเร็จ ${count} รายการ${extras.length ? ' — ' + extras.join(', ') : ''}`)
+      setImportModalOpen(false)
+      setImportData(null)
       resetImport()
     } catch (e) {
       setStatus('เกิดข้อผิดพลาดตอนนำเข้า: ' + e.message)
@@ -302,36 +286,45 @@ export default function CsvTools({ units, categories }) {
   }
 
   return (
-    <div className="stack">
-      <div className="form-actions csv-actions">
-        <button className="btn btn-ghost" onClick={exportCsv} type="button" disabled={busy}>
-          ⬇ ส่งออก CSV
-        </button>
-        <label className="btn btn-ghost csv-upload-label">
-          ⬆ นำเข้าจาก Excel/CSV
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".csv,.xlsx,.xls"
-            onChange={handleFile}
-            style={{ display: 'none' }}
-            disabled={busy}
-          />
-        </label>
+    <>
+      <div className="stack">
+        <div className="form-actions csv-actions">
+          <button className="btn btn-ghost" onClick={exportCsv} type="button" disabled={busy}>
+            ⬇ ส่งออก CSV
+          </button>
+          <label className="btn btn-ghost csv-upload-label">
+            ⬆ นำเข้าจาก Excel/CSV
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".csv,.xlsx,.xls"
+              onChange={handleFile}
+              style={{ display: 'none' }}
+              disabled={busy}
+            />
+          </label>
+        </div>
+        {status && <p className="muted small">{status}</p>}
+        <p className="hint small">
+          รองรับไฟล์ .xlsx, .xls และ .csv — ระบบตรวจจับคอลัมน์ให้อัตโนมัติ ไม่ต้องตั้งชื่อหัวคอลัมน์ตรงเป๊ะ
+          รู้จักทั้ง "รหัสสินค้า/รหัส/SKU", "ชื่อสินค้า/ชื่อ/Name", "หมวดหมู่/Category" ฯลฯ
+          และคอลัมน์ราคาแบบ "หน่วย1, ราคา1, จำนวนต่อหน่วยถัดไป1, หน่วย2, ราคา2, ..." ไปได้ไม่จำกัดจำนวน Step
+          <br />
+          <strong>ถ้าสินค้าตัวเดียวกันมีหลายเบอร์:</strong> ใส่ "รหัสสินค้า" เดียวกันซ้ำหลายแถว
+          แล้วเปลี่ยนแค่ "เบอร์"/"ขนาด"/ราคาในแต่ละแถว ระบบจะรวมเป็นสินค้าเดียวที่มีหลายเบอร์ให้อัตโนมัติ
+          (ถ้าราคาทุกเบอร์เท่ากันหมด จะใช้ราคาร่วมกัน ไม่ซ้ำซ้อน)
+          <br />
+          <strong>หมวดหมู่/หน่วยใหม่ที่เจอในไฟล์</strong> จะถูกเพิ่มเข้ารายการที่ตั้งไว้ล่วงหน้าให้อัตโนมัติ —
+          กดเลือกไฟล์แล้วระบบจะแสดงตัวอย่างให้ตรวจก่อนนำเข้าจริงเสมอ
+        </p>
       </div>
-      {status && <p className="muted small">{status}</p>}
-      <p className="hint small">
-        รองรับไฟล์ .xlsx, .xls และ .csv — ระบบตรวจจับคอลัมน์ให้อัตโนมัติ ไม่ต้องตั้งชื่อหัวคอลัมน์ตรงเป๊ะ
-        รู้จักทั้ง "รหัสสินค้า/รหัส/SKU", "ชื่อสินค้า/ชื่อ/Name", "หมวดหมู่/Category" ฯลฯ
-        และคอลัมน์ราคาแบบ "หน่วย1, ราคา1, จำนวนต่อหน่วยถัดไป1, หน่วย2, ราคา2, ..." ไปได้ไม่จำกัดจำนวน Step
-        <br />
-        <strong>ถ้าสินค้าตัวเดียวกันมีหลายเบอร์:</strong> ใส่ "รหัสสินค้า" เดียวกันซ้ำหลายแถว
-        แล้วเปลี่ยนแค่ "เบอร์"/"ขนาด"/ราคาในแต่ละแถว ระบบจะรวมเป็นสินค้าเดียวที่มีหลายเบอร์ให้อัตโนมัติ
-        (ถ้าราคาทุกเบอร์เท่ากันหมด จะใช้ราคาร่วมกัน ไม่ซ้ำซ้อน)
-        <br />
-        <strong>หมวดหมู่/หน่วยใหม่ที่เจอในไฟล์</strong> จะถูกเพิ่มเข้ารายการที่ตั้งไว้ล่วงหน้าให้อัตโนมัติ —
-        กดเลือกไฟล์แล้วระบบจะแสดงตัวอย่างให้ตรวจก่อนนำเข้าจริงเสมอ
-      </p>
-    </div>
+
+      <ImportPreviewModal
+        isOpen={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        onConfirm={() => confirmImport(importData)}
+        importData={importData}
+      />
+    </>
   )
 }
