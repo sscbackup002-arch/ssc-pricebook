@@ -7,6 +7,7 @@ export default function UnitsManager({ units = [], onClose }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [draftName, setDraftName] = useState('');
   const [editingId, setEditingId] = useState(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -19,6 +20,7 @@ export default function UnitsManager({ units = [], onClose }) {
   const resetForm = () => {
     setDraftName('');
     setEditingId(null);
+    setFormOpen(false);
     setError('');
   };
 
@@ -26,6 +28,7 @@ export default function UnitsManager({ units = [], onClose }) {
     const unitName = typeof unit === 'string' ? unit : (unit?.name || '');
     setEditingId(typeof unit === 'string' ? unit : unit?.id || null);
     setDraftName(unitName);
+    setFormOpen(true);
     setError('');
   };
 
@@ -75,7 +78,7 @@ export default function UnitsManager({ units = [], onClose }) {
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-[2px] sm:p-6">
       <div className="absolute inset-0" onClick={onClose} />
 
-      <div className="relative z-10 mx-auto flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-[0_30px_80px_rgba(15,23,42,0.22)]">
+      <div className="relative z-10 mx-auto flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-[0_30px_80px_rgba(15,23,42,0.22)]">
         <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-100 text-lg shadow-sm">🏷️</div>
@@ -94,132 +97,48 @@ export default function UnitsManager({ units = [], onClose }) {
           </button>
         </div>
 
-        <div className="grid min-h-0 flex-1 gap-0 md:grid-cols-[1.2fr_0.8fr]">
-          <section className="flex min-h-0 flex-col border-b border-slate-200 bg-slate-50 md:border-b-0 md:border-r">
-            <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3">
-              <div>
-                <p className="text-xs font-medium text-slate-500">รายการ</p>
-                <p className="text-sm font-semibold text-slate-700">{filteredUnits.length} รายการ</p>
-              </div>
-              <button
-                type="button"
-                onClick={resetForm}
-                className="rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700"
-              >
-                + เพิ่มใหม่
-              </button>
-            </div>
-
-            <div className="p-4">
-              <label className="mb-2 block text-sm font-medium text-slate-700">ค้นหา</label>
+        <div className="flex min-h-0 flex-1 flex-col bg-slate-50">
+          <div className="border-b border-slate-200 bg-white p-4">
+            <div className="flex items-center gap-2">
               <input
                 type="text"
-                placeholder="ค้นหาชื่อหน่วยนับ..."
+                placeholder="ค้นหาหน่วยนับ..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-700 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-700 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                autoFocus
               />
+              <button type="button" onClick={() => { resetForm(); setFormOpen(true); }} className="shrink-0 rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
+                + เพิ่ม
+              </button>
             </div>
+            <p className="mt-2 text-xs text-slate-500">พบ {filteredUnits.length} รายการ</p>
+          </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-3 pb-4">
-              {filteredUnits.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
-                  ไม่มีข้อมูล หรือ ไม่พบหน่วยนับที่ค้นหา
+          {formOpen ? (
+            <div className="border-b border-blue-100 bg-blue-50 p-4">
+              <div className="flex gap-2">
+                <input type="text" value={draftName} onChange={(e) => setDraftName(e.target.value)} placeholder="ชื่อหน่วยนับ" className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" autoFocus />
+                <button type="button" onClick={handleSave} disabled={saving} className="rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? 'กำลังบันทึก' : 'บันทึก'}</button>
+                <button type="button" onClick={resetForm} className="rounded-xl bg-white px-3 py-2 text-sm text-slate-600">ยกเลิก</button>
+              </div>
+              {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+            </div>
+          ) : null}
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {filteredUnits.length === 0 ? <div className="py-10 text-center text-sm text-slate-500">ไม่พบหน่วยนับ</div> : filteredUnits.map((unit, index) => {
+              const unitName = typeof unit === 'string' ? unit : (unit?.name || 'ไม่มีชื่อ');
+              const unitId = typeof unit === 'string' ? unit : (unit?.id || index);
+              return <div key={unitId} className="flex items-center justify-between border-b border-slate-200 bg-white px-3 py-3 last:border-b-0">
+                <span className="min-w-0 truncate text-sm font-semibold text-slate-700">{unitName}</span>
+                <div className="ml-3 flex shrink-0 gap-2">
+                  <button type="button" onClick={() => startEdit(unit)} className="text-xs font-medium text-blue-700">แก้ไข</button>
+                  <button type="button" onClick={() => handleDelete(unitId)} className="text-xs font-medium text-red-700">ลบ</button>
                 </div>
-              ) : (
-                <div className="space-y-2">
-                  {filteredUnits.map((unit, index) => {
-                    const unitName = typeof unit === 'string' ? unit : (unit?.name || 'ไม่มีชื่อ');
-                    const unitId = typeof unit === 'string' ? unit : (unit?.id || index);
-
-                    return (
-                      <div
-                        key={unitId}
-                        className={`flex items-center justify-between rounded-2xl border px-3 py-2.5 shadow-sm transition ${editingId === unitId ? 'border-blue-300 bg-blue-50' : 'border-slate-200 bg-white'}`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-semibold text-slate-700">{unitName}</div>
-                        </div>
-
-                        <div className="ml-3 flex shrink-0 items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => startEdit(unit)}
-                            className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
-                          >
-                            แก้ไข
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(unitId)}
-                            className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
-                          >
-                            ลบ
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </section>
-
-          <section className="flex min-h-0 flex-col overflow-y-auto bg-white p-4 sm:p-5">
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <div>
-                <p className="text-xs font-medium uppercase tracking-[0.14em] text-slate-500">ฟอร์ม</p>
-                <h3 className="text-lg font-bold text-slate-800">{editingId ? 'แก้ไขหน่วยนับ' : 'เพิ่มหน่วยนับใหม่'}</h3>
-              </div>
-              {editingId && (
-                <button
-                  type="button"
-                  onClick={resetForm}
-                  className="text-xs font-medium text-slate-500 hover:text-slate-700"
-                >
-                  ล้าง
-                </button>
-              )}
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <label className="mb-2 block text-sm font-medium text-slate-700">ชื่อหน่วยนับ</label>
-                <input
-                  type="text"
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  placeholder="กรอกชื่อหน่วยนับ"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-700 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                />
-              </div>
-
-              {error && <p className="text-sm text-red-600">{error}</p>}
-
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
-                <p className="text-xs font-medium uppercase tracking-[0.12em] text-slate-500">คำแนะนำ</p>
-                <p className="mt-1 text-sm text-slate-600">ใช้ฟอร์มนี้เพื่อเพิ่มหรือแก้ไขชื่อตัวเลือกหน่วยที่ใช้ในสินค้าของร้าน</p>
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="flex-1 rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-200"
-                >
-                  ปิด
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="flex-1 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-400"
-                >
-                  {saving ? 'กำลังบันทึก...' : editingId ? 'บันทึกการแก้ไข' : 'เพิ่มหน่วยนับ'}
-                </button>
-              </div>
-            </div>
-          </section>
+              </div>;
+            })}
+          </div>
         </div>
       </div>
     </div>,
