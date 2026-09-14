@@ -3,6 +3,7 @@ import { collection, doc, getDocs, query, serverTimestamp, where, writeBatch } f
 import { db } from '../firebase'
 import { useAuth } from '../context/AuthContext'
 import { logActivity } from '../utils/activityLog'
+import { uniqueByName } from '../utils/productTaxonomy'
 
 export default function BulkPriceTool({ categories }) {
   const { profile } = useAuth()
@@ -74,7 +75,7 @@ export default function BulkPriceTool({ categories }) {
         <span>หมวดหมู่ที่จะปรับ</span>
         <select value={category} onChange={(e) => setCategory(e.target.value)}>
           <option value="">ทุกหมวดหมู่ (สินค้าทั้งหมด)</option>
-          {categories?.map((c) => (
+          {uniqueByName(categories).map((c) => (
             <option key={c.id} value={c.name}>
               {c.name}
             </option>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Timestamp,
   addDoc,
@@ -15,6 +15,8 @@ import { db } from '../firebase'
 import { formatBaht } from '../utils/format'
 import { baseUnitsPerLevel } from '../utils/priceOptimizer'
 import { useAuth } from '../context/AuthContext'
+import { toPng } from 'html-to-image'
+import { jsPDF } from 'jspdf'
 
 function sellableTiers(product) {
   if (product.variants?.length) {
@@ -51,6 +53,10 @@ function startOfToday() {
   return d
 }
 
+function escapeXml(value) {
+  return String(value || '').replace(/[<>&'\"]/g, (char) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[char]))
+}
+
 export default function PosPage() {
   const { profile } = useAuth()
   const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
@@ -60,6 +66,11 @@ export default function PosPage() {
   const [copied, setCopied] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState('')
+  const [customerName, setCustomerName] = useState('')
+  const [customerPhone, setCustomerPhone] = useState('')
+  const [orderNote, setOrderNote] = useState('')
+  const [lastReceipt, setLastReceipt] = useState(null)
+  const receiptRef = useRef(null)
 
   const [showToday, setShowToday] = useState(false)
   const [todaySales, setTodaySales] = useState([])
@@ -93,11 +104,16 @@ export default function PosPage() {
   }, [products, search])
 
   const addToCart = (product, tier) => {
+    if (tier.tracksStock && Number(product.stock ?? 0) < Number(tier.baseUnitsPerUnit || 1)) {
+      setSaveMsg(`สต็อกสินค้าไม่พอ: ${product.name}`)
+      return
+    }
     setCart((c) => {
       const key = `${product.id}-${tier.variantLabel || ''}-${tier.unitName}`
       const existing = c.find((it) => it.key === key)
       if (existing) {
-        return c.map((it) => (it.key === key ? { ...it, qty: it.qty + 1 } : it))
+        const nextQty = itMaxQty(existing, existing.qty + 1)
+        return c.map((it) => (it.key === key ? { ...it, qty: nextQty } : it))
       }
       return [
         ...c,
@@ -105,6 +121,7 @@ export default function PosPage() {
           key,
           productId: tier.productId,
           baseUnitsPerUnit: tier.baseUnitsPerUnit,
+          availableStock: tier.tracksStock ? Number(product.stock ?? 0) : null,
           tracksStock: tier.tracksStock,
           name: tier.variantLabel ? `${product.name} (${tier.variantLabel})` : product.name,
           unitName: tier.unitName,
@@ -117,26 +134,35 @@ export default function PosPage() {
     setSaveMsg('')
   }
 
+  const itMaxQty = (item, qty) => item.tracksStock && item.baseUnitsPerUnit ? Math.min(qty, Math.floor(item.availableStock / item.baseUnitsPerUnit)) : qty
+
   const updateQty = (key, qty) => {
     if (qty <= 0) {
       setCart((c) => c.filter((it) => it.key !== key))
       return
     }
-    setCart((c) => c.map((it) => (it.key === key ? { ...it, qty } : it)))
+    setCart((c) =>
+      c.map((it) => {
+        if (it.key !== key) return it
+        const maxQty = it.tracksStock && it.baseUnitsPerUnit ? Math.floor(it.availableStock / it.baseUnitsPerUnit) : null
+        return { ...it, qty: maxQty === null ? qty : Math.min(qty, maxQty) }
+      })
+    )
   }
 
   const removeItem = (key) => setCart((c) => c.filter((it) => it.key !== key))
-  const clearCart = () => {
+  const clearCart = ({ keepMessage = false } = {}) => {
     setCart([])
-    setSaveMsg('')
+    if (!keepMessage) setSaveMsg('')
   }
 
   const total = cart.reduce((sum, it) => sum + it.price * it.qty, 0)
 
   const receiptText = () => {
-    const lines = cart.map((it) => `${it.name} (${it.unitName}) x${it.qty} = ฿${formatBaht(it.price * it.qty)}`)
+    const source = lastReceipt || { items: cart, total, createdAt: new Date(), customerName, customerPhone, orderNote, number: 'ร่าง' }
+    const lines = source.items.map((it) => `${it.name} (${it.unitName}) x${it.qty} = ฿${formatBaht(it.price * it.qty)}`)
     const now = new Date().toLocaleString('th-TH')
-    return [`ใบเสร็จ - ${now}`, '', ...lines, '', `รวมทั้งหมด: ฿${formatBaht(total)}`].join('\n')
+    return [`ใบเสร็จ ${source.number || ''} - ${source.createdAt?.toLocaleString?.('th-TH') || now}`, source.customerName ? `ลูกค้า: ${source.customerName}` : '', ...lines, '', `รวมทั้งหมด: ฿${formatBaht(source.total)}`].filter(Boolean).join('\n')
   }
 
   const copyReceipt = async () => {
@@ -149,39 +175,94 @@ export default function PosPage() {
     }
   }
 
+  const downloadReceiptImage = async () => {
+    if (!receiptRef.current) return
+    const source = lastReceipt || { number: 'draft' }
+    const dataUrl = await toPng(receiptRef.current, { pixelRatio: 2, backgroundColor: '#ffffff', skipFonts: true })
+    const link = document.createElement('a')
+    link.href = dataUrl
+    link.download = `${source.number || 'receipt'}.png`
+    link.click()
+  }
+
+  const downloadReceiptPdf = async () => {
+    if (!receiptRef.current) return
+    const source = lastReceipt || { number: 'draft' }
+    const dataUrl = await toPng(receiptRef.current, { pixelRatio: 2, backgroundColor: '#ffffff', skipFonts: true })
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+    const width = 180
+    const height = (receiptRef.current.offsetHeight * width) / receiptRef.current.offsetWidth
+    pdf.addImage(dataUrl, 'PNG', 15, 15, width, height)
+    pdf.save(`${source.number || 'receipt'}.pdf`)
+  }
+
+  const shareReceipt = async () => {
+    if (!receiptRef.current) return
+    const source = lastReceipt || { number: 'draft' }
+    const dataUrl = await toPng(receiptRef.current, { pixelRatio: 2, backgroundColor: '#ffffff', skipFonts: true })
+    const response = await fetch(dataUrl)
+    const file = new File([await response.blob()], `${source.number || 'receipt'}.png`, { type: 'image/png' })
+    if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
+      await navigator.share({ title: 'ใบเสร็จ Price Book', files: [file] }).catch(() => {})
+    } else {
+      await copyReceipt()
+    }
+  }
+
   const saveSale = async () => {
     if (cart.length === 0) return
     setSaving(true)
     setSaveMsg('')
     try {
-      await addDoc(collection(db, 'sales'), {
-        items: cart.map((it) => ({
-          productId: it.productId || null,
-          name: it.name,
-          unitName: it.unitName,
-          price: it.price,
-          qty: it.qty
-        })),
-        total,
-        createdAt: serverTimestamp(),
-        soldByName: profile?.name || '',
-        soldByRole: profile?.role || ''
+      const saleRef = doc(collection(db, 'sales'))
+      const saleItems = cart.map((it) => ({
+        productId: it.productId || null,
+        name: it.name,
+        unitName: it.unitName,
+        price: it.price,
+        qty: it.qty,
+        baseUnitsPerUnit: it.baseUnitsPerUnit || 1
+      }))
+      await runTransaction(db, async (tx) => {
+        const stockDeductions = new Map()
+        cart.forEach((it) => {
+          if (!it.tracksStock || !it.productId || !it.baseUnitsPerUnit) return
+          stockDeductions.set(it.productId, (stockDeductions.get(it.productId) || 0) + it.qty * it.baseUnitsPerUnit)
+        })
+        const productRefs = [...stockDeductions.keys()].map((productId) => doc(db, 'products', productId))
+        const productSnaps = await Promise.all(productRefs.map((ref) => tx.get(ref)))
+        const stockById = new Map(productSnaps.map((snap) => [snap.id, Number(snap.data()?.stock ?? 0)]))
+        stockDeductions.forEach((deduct, productId) => {
+          if ((stockById.get(productId) ?? 0) < deduct) {
+            const item = cart.find((entry) => entry.productId === productId)
+            throw new Error(`สต็อกสินค้าไม่พอ: ${item?.name || productId}`)
+          }
+        })
+        stockDeductions.forEach((deduct, productId) => {
+          const ref = doc(db, 'products', productId)
+          tx.update(ref, { stock: (stockById.get(productId) ?? 0) - deduct, updatedAt: serverTimestamp() })
+        })
+        tx.set(saleRef, {
+          number: `SO-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${saleRef.id.slice(0, 5).toUpperCase()}`,
+          type: 'sale',
+          status: 'completed',
+          items: saleItems,
+          total,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          note: orderNote.trim(),
+          createdAt: serverTimestamp(),
+          soldByName: profile?.name || '',
+          soldByRole: profile?.role || ''
+        })
       })
 
-      for (const it of cart) {
-        if (!it.tracksStock || !it.productId || !it.baseUnitsPerUnit) continue
-        const ref = doc(db, 'products', it.productId)
-        await runTransaction(db, async (tx) => {
-          const snap = await tx.get(ref)
-          if (!snap.exists()) return
-          const current = Number(snap.data().stock ?? 0)
-          const deduct = it.qty * it.baseUnitsPerUnit
-          tx.update(ref, { stock: Math.max(0, current - deduct), updatedAt: serverTimestamp() })
-        })
-      }
-
-      setSaveMsg('✓ บันทึกการขายแล้ว ตัดสต็อกอัตโนมัติแล้ว')
-      clearCart()
+      setLastReceipt({ number: `SO-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${saleRef.id.slice(0, 5).toUpperCase()}`, items: saleItems, total, customerName, customerPhone, orderNote, createdAt: new Date() })
+      setSaveMsg('✓ บันทึกการขายและตัดสต็อกสำเร็จแล้ว')
+      clearCart({ keepMessage: true })
+      setCustomerName('')
+      setCustomerPhone('')
+      setOrderNote('')
     } catch (e) {
       setSaveMsg('เกิดข้อผิดพลาด: ' + e.message)
     }
@@ -203,6 +284,29 @@ export default function PosPage() {
       <p className="muted small">
         {canEdit ? 'กด "บันทึกการขาย" เพื่อเก็บยอดขายและตัดสต็อกอัตโนมัติ' : 'เครื่องมือคำนวณยอด ดูอย่างเดียว'}
       </p>
+
+      <div className="pos-customer-fields">
+        <input className="search-input" placeholder="ชื่อลูกค้า (ถ้ามี)" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+        <input className="search-input" placeholder="เบอร์โทรลูกค้า (ถ้ามี)" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} />
+        <input className="search-input" placeholder="หมายเหตุ / รายละเอียดออร์เดอร์" value={orderNote} onChange={(e) => setOrderNote(e.target.value)} />
+      </div>
+
+      {lastReceipt && (
+        <div className="form-card pos-receipt-actions">
+          <strong>เอกสารล่าสุด: {lastReceipt.number}</strong>
+          <div className="form-actions">
+            <button type="button" className="btn btn-ghost" onClick={downloadReceiptPdf}>บันทึก PDF</button>
+            <button type="button" className="btn btn-ghost" onClick={downloadReceiptImage}>บันทึกรูปภาพ</button>
+            <button type="button" className="btn btn-ghost" onClick={shareReceipt}>แชร์</button>
+          </div>
+          <div ref={receiptRef} className="receipt-preview">
+            <h3>ใบเสร็จ {lastReceipt.number}</h3>
+            {lastReceipt.customerName && <p>ลูกค้า: {lastReceipt.customerName}</p>}
+            {lastReceipt.items.map((item, index) => <div className="calc-line" key={`${item.productId || item.name}-${item.unitName}-${index}`}><span>{item.name} x{item.qty}</span><span>฿{formatBaht(item.price * item.qty)}</span></div>)}
+            <div className="calc-total"><span>รวมทั้งหมด</span><span>฿{formatBaht(lastReceipt.total)}</span></div>
+          </div>
+        </div>
+      )}
 
       {showToday && canEdit && (
         <div className="form-card stack">
@@ -233,7 +337,24 @@ export default function PosPage() {
         {results.length > 0 && (
           <div className="pos-results">
             {results.map((p) => (
-              <div key={p.id} className="pos-result-item">
+              <div
+                key={p.id}
+                className="pos-result-item pos-result-clickable"
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  const firstTier = sellableTiers(p)[0]
+                  if (firstTier) addToCart(p, firstTier)
+                  else setSaveMsg(`สินค้านี้ยังไม่มีหน่วยหรือราคา: ${p.name}`)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    const firstTier = sellableTiers(p)[0]
+                    if (firstTier) addToCart(p, firstTier)
+                  }
+                }}
+              >
                 <span className="pos-result-name">{p.name}</span>
                 <div className="pos-result-tiers">
                   {sellableTiers(p).map((t) => (
@@ -241,7 +362,10 @@ export default function PosPage() {
                       key={`${t.variantLabel || ''}-${t.id}`}
                       type="button"
                       className="chip pos-tier-chip"
-                      onClick={() => addToCart(p, t)}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        addToCart(p, t)
+                      }}
                     >
                       {t.variantLabel ? `${t.variantLabel} · ` : ''}
                       {t.unitName} ฿{formatBaht(t.price)}
@@ -313,8 +437,9 @@ export default function PosPage() {
 
       <div className="print-only pos-receipt-print">
         <h3>ใบเสร็จ</h3>
-        <p>{new Date().toLocaleString('th-TH')}</p>
-        {cart.map((it) => (
+        <p>{(lastReceipt?.createdAt || new Date()).toLocaleString('th-TH')}</p>
+        {lastReceipt?.customerName && <p>ลูกค้า: {lastReceipt.customerName}</p>}
+        {(lastReceipt?.items || cart).map((it) => (
           <div key={it.key} className="pos-cart-row">
             <span>
               {it.name} ({it.unitName}) x{it.qty}
@@ -324,7 +449,7 @@ export default function PosPage() {
         ))}
         <div className="pos-total-row">
           <span>รวมทั้งหมด</span>
-          <span>฿{formatBaht(total)}</span>
+          <span>฿{formatBaht(lastReceipt?.total ?? total)}</span>
         </div>
       </div>
     </div>

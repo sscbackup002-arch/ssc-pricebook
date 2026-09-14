@@ -10,6 +10,7 @@ import StaffManager from './components/StaffManager'
 import PosPage from './components/PosPage'
 import PublicPriceList from './components/PublicPriceList'
 import ActivityLogPage from './components/ActivityLogPage'
+import OrderDocumentsPage from './components/OrderDocumentsPage'
 
 const TODAY = new Date().toLocaleDateString('th-TH', {
   weekday: 'long',
@@ -29,15 +30,37 @@ export default function App() {
   const [units, setUnits] = useState([])
   const [categories, setCategories] = useState([])
   const [addSignal, setAddSignal] = useState(0)
+  const [dataError, setDataError] = useState('')
 
   useEffect(() => {
     if (!profile) return
-    const unsubUnits = onSnapshot(query(collection(db, 'units'), orderBy('name')), (snap) => {
-      setUnits(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
-    })
-    const unsubCats = onSnapshot(query(collection(db, 'categories'), orderBy('name')), (snap) => {
-      setCategories(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
-    })
+    let unitsError = ''
+    let categoriesError = ''
+    const updateDataError = () => setDataError(unitsError || categoriesError)
+    const unsubUnits = onSnapshot(
+      query(collection(db, 'units'), orderBy('name')),
+      (snap) => {
+        setUnits(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+        unitsError = ''
+        updateDataError()
+      },
+      (error) => {
+        unitsError = `โหลดหน่วยนับไม่สำเร็จ: ${error.message}`
+        updateDataError()
+      }
+    )
+    const unsubCats = onSnapshot(
+      query(collection(db, 'categories'), orderBy('name')),
+      (snap) => {
+        setCategories(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+        categoriesError = ''
+        updateDataError()
+      },
+      (error) => {
+        categoriesError = `โหลดหมวดหมู่ไม่สำเร็จ: ${error.message}`
+        updateDataError()
+      }
+    )
     return () => {
       unsubUnits()
       unsubCats()
@@ -68,6 +91,7 @@ export default function App() {
   const navItems = [
     { id: 'products', label: 'สินค้า', icon: '🏷️' },
     { id: 'pos', label: 'คิดเงิน', icon: '🧮' },
+    { id: 'documents', label: 'เอกสาร', icon: '📄' },
     { id: 'settings', label: 'ตั้งค่า', icon: '📐' },
     ...(isAdmin ? [{ id: 'staff', label: 'พนักงาน', icon: '🧑‍💼' }] : []),
     { id: 'account', label: 'บัญชี', icon: '👤' }
@@ -95,10 +119,12 @@ export default function App() {
         </header>
 
         <main className="app-main">
+          {dataError && <p className="error-text">{dataError}</p>}
           {tab === 'products' && (
             <ProductList savedUnits={units} savedCategories={categories} addSignal={addSignal} />
           )}
           {tab === 'pos' && <PosPage />}
+          {tab === 'documents' && <OrderDocumentsPage />}
           {tab === 'settings' && <SettingsPage units={units} categories={categories} />}
           {tab === 'staff' && isAdmin && (
             <div className="stack">

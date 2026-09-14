@@ -21,7 +21,7 @@ import ProductDetailModal from './ProductDetailModal'
 import CategoryFilter from './CategoryFilter'
 import { useAuth } from '../context/AuthContext'
 import { logActivity } from '../utils/activityLog'
-import { collectNewCategoryEntries, collectNewNames, unitsOf } from '../utils/productTaxonomy'
+import { collectNewCategoryEntries, collectNewNames, uniqueByName, unitsOf } from '../utils/productTaxonomy'
 import { handleCleanDuplicateProducts } from '../utils/cleanProducts'
 
 const PUBLIC_FIELDS = [
@@ -70,17 +70,17 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
   const [bulkBusy, setBulkBusy] = useState(false)
 
   const mainCategories = useMemo(
-    () => (savedCategories || []).filter((category) => !category.parentCategory),
+    () => uniqueByName((savedCategories || []).filter((category) => !category.parentCategory)),
     [savedCategories]
   )
 
   const bulkSubCategories = useMemo(
     () =>
-      (savedCategories || []).filter((category) => {
+      uniqueByName((savedCategories || []).filter((category) => {
         if (!category.parentCategory || !bulkMainCategory) return false
         const parent = (savedCategories || []).find((candidate) => candidate.id === category.parentCategory)
         return (parent?.name || category.parentCategory) === bulkMainCategory
-      }),
+      })),
     [savedCategories, bulkMainCategory]
   )
 

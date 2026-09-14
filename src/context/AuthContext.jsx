@@ -31,8 +31,32 @@ export function AuthProvider({ children }) {
     const ref = doc(db, 'sessions', user.uid)
     const unsub = onSnapshot(
       ref,
-      (snap) => setProfile(snap.exists() ? snap.data() : null),
-      () => setProfile(null)
+      async (snap) => {
+        try {
+          if (!snap.exists()) {
+            setProfile(null)
+            return
+          }
+          const session = snap.data()
+          const staffSnap = await getDoc(doc(db, 'staff', session.pin))
+          const staff = staffSnap.exists() ? staffSnap.data() : null
+          if (!staff || staff.active === false || staff.role !== session.role) {
+            await deleteDoc(ref).catch(() => {})
+            setProfile(null)
+            setError('เซสชันหมดอายุ กรุณาใส่ PIN ใหม่')
+            return
+          }
+          setError('')
+          setProfile({ ...session, name: staff.name || session.name || '', role: staff.role })
+        } catch (error) {
+          setProfile(null)
+          setError('เซสชันไม่พร้อมใช้งาน กรุณาใส่ PIN ใหม่')
+        }
+      },
+      () => {
+        setProfile(null)
+        setError('เซสชันหมดอายุ กรุณาใส่ PIN ใหม่')
+      }
     )
     return unsub
   }, [user])

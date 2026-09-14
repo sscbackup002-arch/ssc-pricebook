@@ -1,18 +1,19 @@
 import { useMemo } from 'react'
+import { uniqueByName } from '../utils/productTaxonomy'
 
 // Filter UI สำหรับหมวดหมู่หลัก/รอง — เป็น controlled component ล้วน ๆ (ไม่มี state ภายใน)
 // รับ categories ดิบทั้งชุดมา แล้วแยกหมวดหลัก/รองเองจากฟิลด์ parentCategory
 // (parentCategory ว่าง/undefined = หมวดหมู่หลัก, parentCategory = ชื่อหมวดหลัก = หมวดหมู่รองของหมวดนั้น)
 export default function CategoryFilter({ categories, mainValue, subValue, onMainChange, onSubChange }) {
-  const mainCategories = useMemo(() => (categories || []).filter((c) => !c.parentCategory), [categories])
+  const mainCategories = useMemo(() => uniqueByName((categories || []).filter((c) => !c.parentCategory)), [categories])
 
   const subCategories = useMemo(
     () =>
-      (categories || []).filter((c) => {
+      uniqueByName((categories || []).filter((c) => {
         if (!c.parentCategory) return false
         const parent = (categories || []).find((candidate) => candidate.id === c.parentCategory)
         return (parent?.name || c.parentCategory) === mainValue
-      }),
+      })),
     [categories, mainValue]
   )
 

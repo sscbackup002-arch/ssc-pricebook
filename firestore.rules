@@ -87,6 +87,28 @@ service cloud.firestore {
     // แก้ไข/ลบไม่ได้เลยแม้แต่แอดมิน เพื่อกันข้อมูลยอดขายเพี้ยนย้อนหลัง
     match /sales/{saleId} {
       allow read, create: if isEditor();
+      allow update: if isEditor()
+        && request.resource.data.status == 'cancelled'
+        && resource.data.status != 'cancelled';
+      allow delete: if false;
+    }
+
+    match /orders/{orderId} {
+      allow read: if hasSession();
+      allow create: if isEditor();
+      allow update: if isEditor();
+      allow delete: if isAdmin();
+    }
+
+    match /goods_receipts/{receiptId} {
+      allow read: if hasSession();
+      allow create: if isEditor();
+      allow update, delete: if isAdmin();
+    }
+
+    match /stock_movements/{movementId} {
+      allow read: if isEditor();
+      allow create: if isEditor();
       allow update, delete: if false;
     }
 

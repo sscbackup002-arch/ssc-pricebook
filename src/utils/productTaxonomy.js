@@ -13,6 +13,18 @@ export function categoriesOf(product) {
   return [product.category]
 }
 
+// ใช้สำหรับตัวเลือกใน UI เท่านั้น ไม่ลบเอกสารซ้ำใน Firestore
+export function uniqueByName(entries) {
+  const seen = new Set()
+  return (entries || []).filter((entry) => {
+    const name = typeof entry === 'string' ? entry : entry?.name
+    const key = (name || '').trim()
+    if (!key || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 // เหมือน categoriesOf แต่รู้จักหมวดหมู่หลัก/รอง — คืนเป็น {name, parentCategory} เพื่อให้สร้างหมวดหมู่รอง
 // ใหม่ผูกกับหมวดหมู่หลักที่ถูกต้องได้ (parentCategory: null = หมวดหมู่หลัก)
 export function categoryEntriesOf(product) {

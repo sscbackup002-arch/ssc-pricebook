@@ -1,0 +1,63 @@
+[debug] [2026-09-14T04:13:20.475Z] ----------------------------------------------------------------------
+[debug] [2026-09-14T04:13:20.477Z] Command:       D:\nodejs\node.exe D:\งาน\pricebook-app (8)\pricebook-app\node_modules\firebase-tools\lib\bin\firebase.js deploy --only firestore:rules --debug
+[debug] [2026-09-14T04:13:20.477Z] CLI Version:   15.30.0
+[debug] [2026-09-14T04:13:20.477Z] Platform:      win32
+[debug] [2026-09-14T04:13:20.477Z] Node Version:  v24.18.1
+[debug] [2026-09-14T04:13:20.478Z] Detected Agent: github_copilot_vscode_agent
+[debug] [2026-09-14T04:13:20.478Z] Time:          Mon Sep 14 2026 11:13:20 GMT+0700 (เวลาอินโดจีน)
+[debug] [2026-09-14T04:13:20.478Z] ----------------------------------------------------------------------
+[debug] 
+[debug] [2026-09-14T04:13:21.521Z] > command requires scopes: ["email","openid","https://www.googleapis.com/auth/cloudplatformprojects.readonly","https://www.googleapis.com/auth/firebase","https://www.googleapis.com/auth/cloud-platform"]
+[debug] [2026-09-14T04:13:21.521Z] > authorizing via signed-in user (sscbackup.002@gmail.com)
+[debug] [2026-09-14T04:13:21.522Z] [iam] checking project ssc-pricebook for permissions ["datastore.indexes.create","datastore.indexes.delete","datastore.indexes.list","datastore.indexes.update","firebase.projects.get"]
+[debug] [2026-09-14T04:13:21.532Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:21.532Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:21.534Z] >>> [apiv2][query] POST https://cloudresourcemanager.googleapis.com/v1/projects/ssc-pricebook:testIamPermissions [none]
+[debug] [2026-09-14T04:13:21.535Z] >>> [apiv2][(partial)header] POST https://cloudresourcemanager.googleapis.com/v1/projects/ssc-pricebook:testIamPermissions  x-goog-user-project=ssc-pricebook
+[debug] [2026-09-14T04:13:21.535Z] >>> [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/ssc-pricebook:testIamPermissions {"permissions":["datastore.indexes.create","datastore.indexes.delete","datastore.indexes.list","datastore.indexes.update","firebase.projects.get"]}
+[debug] [2026-09-14T04:13:22.981Z] <<< [apiv2][status] POST https://cloudresourcemanager.googleapis.com/v1/projects/ssc-pricebook:testIamPermissions 200
+[debug] [2026-09-14T04:13:22.982Z] <<< [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/ssc-pricebook:testIamPermissions {"permissions":["datastore.indexes.create","datastore.indexes.delete","datastore.indexes.list","datastore.indexes.update","firebase.projects.get"]}
+[info] 
+[info] === Deploying to 'ssc-pricebook'...
+[info] 
+[info] i  deploying firestore 
+[info] i  firestore: ensuring required API firestore.googleapis.com is enabled... 
+[info] i  firestore: ensuring required API firestore.googleapis.com is enabled... 
+[debug] [2026-09-14T04:13:22.989Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:22.993Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:22.995Z] >>> [apiv2][query] GET https://firestore.googleapis.com/v1/projects/ssc-pricebook/databases/(default) [none]
+[debug] [2026-09-14T04:13:23.222Z] <<< [apiv2][status] GET https://firestore.googleapis.com/v1/projects/ssc-pricebook/databases/(default) 200
+[debug] [2026-09-14T04:13:23.222Z] <<< [apiv2][body] GET https://firestore.googleapis.com/v1/projects/ssc-pricebook/databases/(default) {"name":"projects/ssc-pricebook/databases/(default)","uid":"958730ec-564c-4e21-a47f-a00639db9498","createTime":"2026-08-28T08:24:14.016768Z","updateTime":"2026-08-28T08:24:14.016768Z","locationId":"asia-southeast3","type":"FIRESTORE_NATIVE","concurrencyMode":"PESSIMISTIC","versionRetentionPeriod":"3600s","earliestVersionTime":"2026-09-14T03:13:23.719567Z","appEngineIntegrationMode":"DISABLED","pointInTimeRecoveryEnablement":"POINT_IN_TIME_RECOVERY_DISABLED","deleteProtectionState":"DELETE_PROTECTION_DISABLED","databaseEdition":"STANDARD","freeTier":true,"realtimeUpdatesMode":"REALTIME_UPDATES_MODE_ENABLED","enhancedTextSearchQueryMode":"ENHANCED_QUERY_MODE_ENABLED","etag":"IJ2v2r2a7ZYDMLfAsMCJxZYD"}
+[info] i  firestore: reading indexes from firestore.indexes.json... 
+[info] i  cloud.firestore: checking firestore.rules for compilation errors... 
+[debug] [2026-09-14T04:13:23.225Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:23.226Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:23.226Z] >>> [apiv2][query] POST https://firebaserules.googleapis.com/v1/projects/ssc-pricebook:test [none]
+[debug] [2026-09-14T04:13:23.226Z] >>> [apiv2][body] POST https://firebaserules.googleapis.com/v1/projects/ssc-pricebook:test [omitted]
+[debug] [2026-09-14T04:13:23.865Z] <<< [apiv2][status] POST https://firebaserules.googleapis.com/v1/projects/ssc-pricebook:test 200
+[debug] [2026-09-14T04:13:23.865Z] <<< [apiv2][body] POST https://firebaserules.googleapis.com/v1/projects/ssc-pricebook:test {}
+[info] +  cloud.firestore: rules file firestore.rules compiled successfully 
+[debug] [2026-09-14T04:13:23.866Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:23.866Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:23.866Z] >>> [apiv2][query] GET https://firebaserules.googleapis.com/v1/projects/ssc-pricebook/releases pageSize=10&pageToken=
+[debug] [2026-09-14T04:13:24.185Z] <<< [apiv2][status] GET https://firebaserules.googleapis.com/v1/projects/ssc-pricebook/releases 200
+[debug] [2026-09-14T04:13:24.186Z] <<< [apiv2][body] GET https://firebaserules.googleapis.com/v1/projects/ssc-pricebook/releases {"releases":[{"name":"projects/ssc-pricebook/releases/cloud.firestore","rulesetName":"projects/ssc-pricebook/rulesets/219d8778-4ce0-4db9-bfeb-cc41e9c5dec8","createTime":"2026-08-28T08:24:19.655245Z","updateTime":"2026-09-14T04:13:16.052170Z"}]}
+[debug] [2026-09-14T04:13:24.186Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:24.187Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:24.187Z] >>> [apiv2][query] GET https://firebaserules.googleapis.com/v1/projects/ssc-pricebook/rulesets/219d8778-4ce0-4db9-bfeb-cc41e9c5dec8 [none]
+[debug] [2026-09-14T04:13:25.620Z] <<< [apiv2][status] GET https://firebaserules.googleapis.com/v1/projects/ssc-pricebook/rulesets/219d8778-4ce0-4db9-bfeb-cc41e9c5dec8 200
+[debug] [2026-09-14T04:13:25.620Z] <<< [apiv2][body] GET https://firebaserules.googleapis.com/v1/projects/ssc-pricebook/rulesets/219d8778-4ce0-4db9-bfeb-cc41e9c5dec8 [omitted]
+[info] i  firestore: latest version of firestore.rules already up to date, skipping upload... 
+[debug] [2026-09-14T04:13:25.621Z] [rules] releasing cloud.firestore with ruleset projects/ssc-pricebook/rulesets/219d8778-4ce0-4db9-bfeb-cc41e9c5dec8
+[debug] [2026-09-14T04:13:25.622Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:25.622Z] Checked if tokens are valid: true, expires at: 1789362693391
+[debug] [2026-09-14T04:13:25.622Z] >>> [apiv2][query] PATCH https://firebaserules.googleapis.com/v1/projects/ssc-pricebook/releases/cloud.firestore [none]
+[debug] [2026-09-14T04:13:25.622Z] >>> [apiv2][body] PATCH https://firebaserules.googleapis.com/v1/projects/ssc-pricebook/releases/cloud.firestore {"release":{"name":"projects/ssc-pricebook/releases/cloud.firestore","rulesetName":"projects/ssc-pricebook/rulesets/219d8778-4ce0-4db9-bfeb-cc41e9c5dec8"}}
+[debug] [2026-09-14T04:13:27.022Z] <<< [apiv2][status] PATCH https://firebaserules.googleapis.com/v1/projects/ssc-pricebook/releases/cloud.firestore 200
+[debug] [2026-09-14T04:13:27.022Z] <<< [apiv2][body] PATCH https://firebaserules.googleapis.com/v1/projects/ssc-pricebook/releases/cloud.firestore {"name":"projects/ssc-pricebook/releases/cloud.firestore","rulesetName":"projects/ssc-pricebook/rulesets/219d8778-4ce0-4db9-bfeb-cc41e9c5dec8","createTime":"2026-08-28T08:24:19.655245Z","updateTime":"2026-09-14T04:13:27.404946Z"}
+[debug] [2026-09-14T04:13:27.022Z] [rules] updated release projects/ssc-pricebook/releases/cloud.firestore
+[info] +  firestore: released rules firestore.rules to cloud.firestore 
+[info] 
+[info] +  Deploy complete! 
+[info] 
+[info] Project Console: https://console.firebase.google.com/project/ssc-pricebook/overview

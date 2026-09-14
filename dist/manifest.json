@@ -1,0 +1,16 @@
+{
+  "short_name": "PriceBook",
+  "name": "ระบบจัดการสินค้าราคาช่าง",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "display": "standalone",
+  "orientation": "portrait-primary"
+}

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import UnitTierEditor, { emptyLevel } from './UnitTierEditor'
 import VariantEditor from './VariantEditor'
 import ImageGallery from './ImageGallery'
+import { uniqueByName } from '../utils/productTaxonomy'
 
 function cleanLevelList(levels) {
   return levels.map((l, i) => ({
@@ -32,11 +33,11 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
   const [saving, setSaving] = useState(false)
 
   const hasVariants = variants.length > 0
-  const subCategories = (savedCategories || []).filter((candidate) => {
+  const subCategories = uniqueByName((savedCategories || []).filter((candidate) => {
     if (!candidate.parentCategory) return false
     const parent = (savedCategories || []).find((parentCandidate) => parentCandidate.id === candidate.parentCategory)
     return (parent?.name || candidate.parentCategory) === category
-  })
+  }))
 
   const submit = async (e) => {
     e.preventDefault()
@@ -100,8 +101,8 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
             placeholder="เช่น สีน้ำภายใน"
           />
           <datalist id="saved-main-categories">
-            {(savedCategories || [])
-              .filter((c) => !c.parentCategory)
+            {uniqueByName((savedCategories || [])
+              .filter((c) => !c.parentCategory))
               .map((c) => (
                 <option key={c.id} value={c.name} />
               ))}
