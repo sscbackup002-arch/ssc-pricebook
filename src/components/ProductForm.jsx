@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
+import { db } from '../firebase'
 import UnitTierEditor, { emptyLevel } from './UnitTierEditor'
-import VariantEditor from './VariantEditor'
 import ImageGallery from './ImageGallery'
 import { uniqueByName } from '../utils/productTaxonomy'
+import PortalPicker from './PortalPicker'
 
 function cleanLevelList(levels) {
   return levels.map((l, i) => ({
@@ -22,7 +24,6 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
   const [number, setNumber] = useState(initial?.number || '')
   const [size, setSize] = useState(initial?.size || '')
   const [levels, setLevels] = useState(initial?.levels?.length ? initial.levels : [emptyLevel()])
-  const [variants, setVariants] = useState(initial?.variants || [])
   // รองรับข้อมูลเก่าที่เคยเก็บรูปเดียวไว้ในฟิลด์ image (ไม่มี images) ให้ย้ายมาเป็นรูปแรกในแกลเลอรีให้อัตโนมัติ
   const [images, setImages] = useState(
     initial?.images?.length ? initial.images : initial?.image ? [initial.image] : []
@@ -32,24 +33,32 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
   const [shareEnabled, setShareEnabled] = useState(initial?.shareEnabled || false)
   const [saving, setSaving] = useState(false)
 
-  const hasVariants = variants.length > 0
   const subCategories = uniqueByName((savedCategories || []).filter((candidate) => {
     if (!candidate.parentCategory) return false
     const parent = (savedCategories || []).find((parentCandidate) => parentCandidate.id === candidate.parentCategory)
     return (parent?.name || candidate.parentCategory) === category
   }))
 
+  const handleQuickAddUnit = async (nextName) => {
+    const trimmed = (nextName || '').trim()
+    if (!trimmed) return
+    const exists = (savedUnits || []).some((unit) => {
+      const current = typeof unit === 'string' ? unit : unit?.name || ''
+      return current.trim().toLowerCase() === trimmed.toLowerCase()
+    })
+    if (exists) return
+
+    await addDoc(collection(db, 'units'), {
+      name: trimmed,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    })
+  }
+
   const submit = async (e) => {
     e.preventDefault()
     if (!name.trim()) return
     setSaving(true)
-
-    const cleanVariants = variants.map((v) => ({
-      ...v,
-      number: v.number.trim(),
-      size: v.size.trim(),
-      levels: v.useOwnPrice && v.levels?.length ? cleanLevelList(v.levels) : null
-    }))
 
     await onSubmit({
       code: code.trim(),
@@ -57,10 +66,10 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
       category: category.trim(),
       subCategory: subCategory.trim(),
       note: note.trim(),
-      number: hasVariants ? '' : number.trim(),
-      size: hasVariants ? '' : size.trim(),
+      number: number.trim(),
+      size: size.trim(),
       levels: cleanLevelList(levels),
-      variants: cleanVariants,
+      variants: [],
       images,
       image: images[0] || null, // เก็บรูปหลักซ้ำไว้ในฟิลด์เดิมด้วย เผื่อโค้ด/ข้อมูลส่วนอื่นยังอ้างอิงอยู่
       stock: stock === '' ? null : Number(stock),
@@ -91,42 +100,31 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
       <div className="field-row">
         <label className="field">
           <span>หมวดหมู่หลัก (ถ้ามี)</span>
-          <input
-            list="saved-main-categories"
+          <PortalPicker
+            label="เลือกหมวดหมู่หลัก"
+            placeholder="เลือกหมวดหมู่หลัก"
+            options={uniqueByName((savedCategories || []).filter((item) => !item.parentCategory)).map((item) => item.name)}
             value={category}
-            onChange={(e) => {
-              setCategory(e.target.value)
+            onChange={(nextCategory) => {
+              setCategory(nextCategory)
               setSubCategory('') // เปลี่ยนหมวดหมู่หลักแล้วล้างหมวดหมู่รองเดิมทิ้งเสมอ กันข้อมูลไม่สัมพันธ์กัน
             }}
-            placeholder="เช่น สีน้ำภายใน"
           />
-          <datalist id="saved-main-categories">
-            {uniqueByName((savedCategories || [])
-              .filter((c) => !c.parentCategory))
-              .map((c) => (
-                <option key={c.id} value={c.name} />
-              ))}
-          </datalist>
         </label>
         <label className="field">
           <span>หมวดหมู่รอง (ถ้ามี)</span>
-          <input
-            list="saved-sub-categories"
+          <PortalPicker
+            label="เลือกหมวดหมู่รอง"
+            placeholder={category ? 'เลือกหมวดหมู่รอง' : 'เลือกหมวดหมู่หลักก่อน'}
+            options={subCategories.map((item) => item.name)}
             value={subCategory}
-            onChange={(e) => setSubCategory(e.target.value)}
-            placeholder="เช่น สูตรอะคริลิก"
+            onChange={setSubCategory}
             disabled={!category}
           />
-          <datalist id="saved-sub-categories">
-            {subCategories.map((c) => (
-                <option key={c.id} value={c.name} />
-            ))}
-          </datalist>
         </label>
       </div>
 
-      {!hasVariants && (
-        <div className="field-row">
+      <div className="field-row">
           <label className="field">
             <span>เบอร์ (ถ้ามี)</span>
             <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="เช่น เบอร์ 8" />
@@ -136,16 +134,10 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
             <input value={size} onChange={(e) => setSize(e.target.value)} placeholder="เช่น 5 มม." />
           </label>
         </div>
-      )}
 
       <div className="field">
-        <span>{hasVariants ? 'บันไดราคาหลัก (ใช้กับเบอร์ที่ไม่ได้ตั้งราคาแยก)' : 'หน่วยและบันไดราคา'}</span>
+        <span>หน่วยและบันไดราคา</span>
         <UnitTierEditor levels={levels} onChange={setLevels} savedUnits={savedUnits} />
-      </div>
-
-      <div className="field">
-        <span>เบอร์/ไซส์สินค้า (ถ้ามีหลายแบบ)</span>
-        <VariantEditor variants={variants} onChange={setVariants} savedUnits={savedUnits} />
       </div>
 
       <label className="field">

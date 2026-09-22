@@ -33,7 +33,7 @@ export default function PinLogin() {
         <div className="brand">
           <span className="brand-mark">฿</span>
           <div>
-            <h1>ราคาสินค้า</h1>
+            <h1>สีสกุลไชย</h1>
             <p className="subtitle">ใส่รหัส PIN ของคุณเพื่อเข้าใช้งาน</p>
           </div>
         </div>

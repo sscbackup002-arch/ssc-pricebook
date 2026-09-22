@@ -1,0 +1,71 @@
+﻿import { useEffect, useMemo, useState } from 'react'
+import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore'
+import { createPortal } from 'react-dom'
+import { db } from '../firebase'
+
+export default function CategoriesManager({ categories = [], onClose }) {
+  const safeCategories = Array.isArray(categories) ? categories : []
+  const [selectedMain, setSelectedMain] = useState('')
+  const [searchTerm, setSearchTerm] = useState('')
+  const [draftName, setDraftName] = useState('')
+  const [draftParent, setDraftParent] = useState('')
+  const [editingId, setEditingId] = useState(null)
+  const [formOpen, setFormOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const categoryName = (category) => typeof category === 'string' ? category : category?.name || ''
+  const categoryId = (category) => typeof category === 'string' ? category : category?.id || ''
+  const uniqueByName = (list) => list.filter((category, index, source) => source.findIndex((candidate) => categoryName(candidate) === categoryName(category)) === index)
+  const mainCategories = useMemo(() => uniqueByName(safeCategories.filter((category) => !(typeof category !== 'string' && category.parentCategory))), [safeCategories])
+  const selectedMainCategory = mainCategories.find((category) => categoryId(category) === selectedMain || categoryName(category) === selectedMain)
+  const selectedMainName = selectedMainCategory ? categoryName(selectedMainCategory) : ''
+  const subCategories = uniqueByName(safeCategories.filter((category) => {
+    if (typeof category === 'string' || !category.parentCategory || !selectedMainName) return false
+    const parent = safeCategories.find((candidate) => categoryId(candidate) === category.parentCategory)
+    return category.parentCategory === selectedMain || category.parentCategory === selectedMainName || categoryName(parent) === selectedMainName
+  }).filter((category) => categoryName(category).toLowerCase().includes(searchTerm.toLowerCase())))
+
+  useEffect(() => {
+    const closeOnEscape = (event) => event.key === 'Escape' && onClose()
+    document.addEventListener('keydown', closeOnEscape)
+    return () => document.removeEventListener('keydown', closeOnEscape)
+  }, [onClose])
+
+  const resetForm = () => { setDraftName(''); setDraftParent(selectedMainName); setEditingId(null); setFormOpen(false); setError('') }
+  const startAddMain = () => { setDraftName(''); setDraftParent(''); setEditingId(null); setFormOpen(true); setError('') }
+  const startAddSub = () => { setDraftName(''); setDraftParent(selectedMainName); setEditingId(null); setFormOpen(true); setError('') }
+  const startEdit = (category) => { setEditingId(categoryId(category)); setDraftName(categoryName(category)); setDraftParent(category.parentCategory || selectedMainName); setFormOpen(true); setError('') }
+
+  const handleSave = async () => {
+    const name = draftName.trim()
+    if (!name) { setError('เธเธฃเธธเธ“เธฒเธเธฃเธญเธเธเธทเนเธญเธซเธกเธงเธ”เธซเธกเธนเน'); return }
+    setSaving(true)
+    try {
+      const payload = { name, parentCategory: draftParent || null, updatedAt: serverTimestamp() }
+      if (editingId) await updateDoc(doc(db, 'categories', editingId), payload)
+      else await addDoc(collection(db, 'categories'), { ...payload, createdAt: serverTimestamp() })
+      resetForm()
+    } catch (saveError) { setError(`เธเธฑเธเธ—เธถเธเธซเธกเธงเธ”เธซเธกเธนเนเนเธกเนเธชเธณเน€เธฃเนเธ: ${saveError.message}`) } finally { setSaving(false) }
+  }
+
+  const handleDelete = async (category) => {
+    const id = categoryId(category)
+    if (!id || !window.confirm(`เธ•เนเธญเธเธเธฒเธฃเธฅเธเธซเธกเธงเธ”เธซเธกเธนเน "${categoryName(category)}" เนเธเนเธซเธฃเธทเธญเนเธกเน`)) return
+    try { await deleteDoc(doc(db, 'categories', id)); if (editingId === id) resetForm() }
+    catch (deleteError) { setError(`เธฅเธเธซเธกเธงเธ”เธซเธกเธนเนเนเธกเนเธชเธณเน€เธฃเนเธ: ${deleteError.message}`) }
+  }
+
+  return createPortal(
+    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="modal-card settings-manager category-manager" role="dialog" aria-modal="true" aria-labelledby="categories-title">
+        <div className="page-head settings-manager-head"><div><span className="eyebrow">เธเธฑเธ”เธเธฒเธฃเธเนเธญเธกเธนเธฅ</span><h2 id="categories-title">เธซเธกเธงเธ”เธซเธกเธนเนเธชเธดเธเธเนเธฒ</h2></div><button className="icon-btn" type="button" onClick={onClose} aria-label="เธเธดเธ”">โ•</button></div>
+        <div className="category-layout">
+          <aside className="category-mains"><div className="category-section-head"><strong>เธซเธกเธงเธ”เธซเธกเธนเนเธซเธฅเธฑเธ</strong><button className="btn btn-primary" type="button" onClick={startAddMain}>+ เน€เธเธดเนเธก</button></div>{mainCategories.map((category) => { const id = categoryId(category); const active = id === selectedMain || categoryName(category) === selectedMain; return <button className={`category-main-option ${active ? 'active' : ''}`} type="button" key={id || categoryName(category)} onClick={() => { setSelectedMain(id || categoryName(category)); resetForm() }}>{categoryName(category)}</button> })}{mainCategories.length === 0 && <p className="empty-state">เธขเธฑเธเนเธกเนเธกเธตเธซเธกเธงเธ”เธซเธฅเธฑเธ</p>}</aside>
+          <section className="category-subs"><div className="category-section-head"><div><strong>{selectedMainName || 'เธซเธกเธงเธ”เธขเนเธญเธข'}</strong><p className="muted small">{selectedMainName ? 'เน€เธฅเธทเธญเธเธซเธกเธงเธ”เธซเธฅเธฑเธเน€เธเธทเนเธญเธเธฑเธ”เธเธฒเธฃเธซเธกเธงเธ”เธขเนเธญเธข' : 'เธเธฃเธธเธ“เธฒเน€เธฅเธทเธญเธเธซเธกเธงเธ”เธซเธกเธนเนเธซเธฅเธฑเธเธเนเธญเธ'}</p></div>{selectedMainName && <button className="btn btn-primary" type="button" onClick={startAddSub}>+ เน€เธเธดเนเธกเธซเธกเธงเธ”เธขเนเธญเธข</button>}</div>{selectedMainName && <input className="search-input" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="เธเนเธเธซเธฒเธซเธกเธงเธ”เธขเนเธญเธข..." />}{formOpen && <div className="settings-form"><input className="search-input" value={draftName} onChange={(event) => setDraftName(event.target.value)} placeholder={draftParent ? 'เธเธทเนเธญเธซเธกเธงเธ”เธขเนเธญเธข' : 'เธเธทเนเธญเธซเธกเธงเธ”เธซเธกเธนเนเธซเธฅเธฑเธ'} autoFocus />{!editingId && <select className="search-input" value={draftParent} onChange={(event) => setDraftParent(event.target.value)}><option value="">เธซเธกเธงเธ”เธซเธกเธนเนเธซเธฅเธฑเธ</option>{mainCategories.map((category) => <option key={categoryId(category)} value={categoryName(category)}>{categoryName(category)}</option>)}</select>}<div className="form-actions"><button className="btn btn-primary" type="button" onClick={handleSave} disabled={saving}>{saving ? 'เธเธณเธฅเธฑเธเธเธฑเธเธ—เธถเธ...' : 'เธเธฑเธเธ—เธถเธ'}</button><button className="btn btn-ghost" type="button" onClick={resetForm}>เธขเธเน€เธฅเธดเธ</button></div>{error && <p className="error-text">{error}</p>}</div>}{selectedMainName ? <div className="settings-list">{subCategories.length === 0 ? <p className="empty-state">เธขเธฑเธเนเธกเนเธกเธตเธซเธกเธงเธ”เธขเนเธญเธขเนเธเธซเธกเธงเธ”เธเธตเน</p> : subCategories.map((category) => <div className="settings-list-row" key={categoryId(category)}><strong>{categoryName(category)}</strong><div className="row-actions"><button className="btn btn-ghost" type="button" onClick={() => startEdit(category)}>เนเธเนเนเธ</button><button className="btn btn-danger-soft" type="button" onClick={() => handleDelete(category)}>เธฅเธ</button></div></div>)}</div> : <div className="category-placeholder">เน€เธฅเธทเธญเธเธซเธกเธงเธ”เธซเธกเธนเนเธซเธฅเธฑเธเธ—เธฒเธเธเนเธฒเธขเน€เธเธทเนเธญเธ”เธนเธซเธกเธงเธ”เธขเนเธญเธข</div>}</section>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}

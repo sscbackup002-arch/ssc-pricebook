@@ -8,6 +8,7 @@ export default function ProductCard({
   onDelete,
   onDuplicate,
   onStockChange,
+  onAddToCart,
   selectable,
   selected,
   onToggleSelect
@@ -18,18 +19,10 @@ export default function ProductCard({
   const metaLine = [product.code, product.number, product.size].filter(Boolean).join(' · ')
 
   return (
-    <div className={`product-card ${pending ? 'pending' : ''}`}>
+    <div className={`product-card ${pending ? 'pending' : ''} ${selectable && selected ? 'selected' : ''}`}>
       <div className="product-card-head">
-        {selectable && (
-          <input
-            type="checkbox"
-            className="select-checkbox"
-            checked={!!selected}
-            onChange={onToggleSelect}
-            onClick={(e) => e.stopPropagation()}
-          />
-        )}
-        <button className="product-card-head-btn" onClick={() => setOpen((o) => !o)}>
+        {selectable && selected && <span className="selection-check" aria-label="เลือกแล้ว">✓</span>}
+        <button className={`product-card-head-btn ${selectable && selected ? 'selected' : ''}`} onClick={() => selectable ? onToggleSelect() : setOpen((o) => !o)} aria-pressed={selectable ? selected : undefined}>
           <div className="product-head-left">
             {(product.images?.[0] || product.image) && (
               <img src={product.images?.[0] || product.image} alt={product.name} className="product-thumb" />
@@ -58,6 +51,7 @@ export default function ProductCard({
           onDelete={onDelete}
           onDuplicate={onDuplicate}
           onStockChange={onStockChange}
+          onAddToCart={onAddToCart}
         />
       )}
     </div>

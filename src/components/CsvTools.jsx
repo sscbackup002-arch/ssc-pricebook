@@ -20,74 +20,17 @@ function levelsToRowFields(levels, maxLevels) {
   return row
 }
 
-// รวมแถวที่มี "รหัสสินค้า" เดียวกันให้กลายเป็นสินค้าเดียวที่มีหลายเบอร์ (variants)
-// ถ้าทุกเบอร์ในกลุ่มราคาเท่ากันหมด จะใช้ราคาหลักร่วมกัน (ไม่ต้องพกราคาซ้ำในแต่ละเบอร์)
-// ถ้าราคาต่างกัน แต่ละเบอร์จะเก็บราคาของตัวเอง
 function groupRows(rows) {
-  const valid = rows.filter((r) => r.name && r.levels.length > 0)
-  const byCode = new Map()
-  const standalone = []
-
-  valid.forEach((r) => {
-    if (r.code) {
-      if (!byCode.has(r.code)) byCode.set(r.code, [])
-      byCode.get(r.code).push(r)
-    } else {
-      standalone.push(r)
-    }
-  })
-
-  const products = []
-
-  byCode.forEach((groupRows) => {
-    if (groupRows.length === 1) {
-      const r = groupRows[0]
-      products.push({
-        code: r.code,
-        name: r.name,
-        number: r.number,
-        size: r.size,
-        category: r.category,
-        note: r.note,
-        levels: r.levels,
-        variants: []
-      })
-      return
-    }
-    const first = groupRows[0]
-    const allSamePrice = groupRows.every((r) => levelsEqual(r.levels, first.levels))
-    products.push({
-      code: first.code,
-      name: first.name,
-      number: '',
-      size: '',
-      category: first.category,
-      note: first.note,
-      levels: allSamePrice ? first.levels : [],
-      variants: groupRows.map((r) => ({
-        id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        number: r.number,
-        size: r.size,
-        useOwnPrice: !allSamePrice,
-        levels: allSamePrice ? null : r.levels
-      }))
-    })
-  })
-
-  standalone.forEach((r) => {
-    products.push({
-      code: r.code,
-      name: r.name,
-      number: r.number,
-      size: r.size,
-      category: r.category,
-      note: r.note,
-      levels: r.levels,
-      variants: []
-    })
-  })
-
-  return products
+  return rows.filter((row) => row.name && row.levels.length > 0).map((row) => ({
+    code: row.code,
+    name: row.name,
+    number: row.number,
+    size: row.size,
+    category: row.category,
+    note: row.note,
+    levels: row.levels,
+    variants: []
+  }))
 }
 
 function productToRows(product, maxLevels) {
@@ -121,8 +64,10 @@ async function readRowsFromFile(file) {
 
 export default function CsvTools({ units, categories }) {
   const fileRef = useRef(null)
+  const importAbortRef = useRef(null)
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
+  const [importing, setImporting] = useState(false)
 
   const [stage, setStage] = useState('idle') // idle | preview
   const [fileName, setFileName] = useState('')
@@ -163,25 +108,41 @@ export default function CsvTools({ units, categories }) {
     if (fileRef.current) fileRef.current.value = ''
   }
 
+  const cancelImport = () => {
+    importAbortRef.current?.abort()
+    setStatus('หยุดการนำเข้าแล้ว')
+    setBusy(false)
+    setImporting(false)
+    setImportModalOpen(false)
+    setImportData(null)
+    resetImport()
+  }
+
   const handleFile = async (e) => {
     const file = e.target.files?.[0]
     if (!file) return
     setStatus('')
     setBusy(true)
+    setImporting(true)
+    const controller = new AbortController()
+    importAbortRef.current = controller
     try {
       // Fetch existing products to help detect updates
       const snap = await getDocs(collection(db, 'products'))
+      if (controller.signal.aborted) return
       const existingProducts = snap.docs.map((d) => ({ sku: d.data().sku }))
 
-      const parsed = await smartParseFile(file, existingProducts)
+      const parsed = await smartParseFile(file, existingProducts, controller.signal)
       // parsed: { detectedColumns, products, categories, summary }
       setImportData(parsed)
       setFileName(file.name)
       setImportModalOpen(true)
     } catch (err) {
-      setStatus('อ่านไฟล์ไม่สำเร็จ: ' + err.message)
+      if (err.name !== 'AbortError') setStatus('อ่านไฟล์ไม่สำเร็จ: ' + err.message)
     }
     setBusy(false)
+    setImporting(false)
+    importAbortRef.current = null
     if (fileRef.current) fileRef.current.value = ''
   }
 
@@ -189,9 +150,13 @@ export default function CsvTools({ units, categories }) {
     const previewData = data || importData
     if (!previewData && !preview) return
     setBusy(true)
+    setImporting(true)
+    const controller = new AbortController()
+    importAbortRef.current = controller
     setStatus('กำลังนำเข้า...')
     try {
       const products = (previewData && previewData.products) || (preview && preview.products)
+      if (controller.signal.aborted) return
 
       // Map products to shapes expected by productTaxonomy helpers
       const mappedForTax = products.map((p) => ({
@@ -207,6 +172,7 @@ export default function CsvTools({ units, categories }) {
       const newUnitNames = collectNewNames(mappedForTax, existingUnitNames, (p) => (p.units || []).map((u) => u.unit || u.unitName))
 
       for (const entry of newCategoryEntries) {
+        if (controller.signal.aborted) return
         await addDoc(collection(db, 'categories'), {
           name: entry.name,
           parentCategory: entry.parentCategory,
@@ -214,11 +180,13 @@ export default function CsvTools({ units, categories }) {
         })
       }
       for (const name of newUnitNames) {
+        if (controller.signal.aborted) return
         await addDoc(collection(db, 'units'), { name, createdAt: serverTimestamp() })
       }
 
       let count = 0
       for (const product of products) {
+        if (controller.signal.aborted) return
         await addDoc(collection(db, 'products'), {
           ...product,
           createdAt: serverTimestamp(),
@@ -235,9 +203,11 @@ export default function CsvTools({ units, categories }) {
       setImportData(null)
       resetImport()
     } catch (e) {
-      setStatus('เกิดข้อผิดพลาดตอนนำเข้า: ' + e.message)
+      if (e.name !== 'AbortError') setStatus('เกิดข้อผิดพลาดตอนนำเข้า: ' + e.message)
     }
     setBusy(false)
+    setImporting(false)
+    importAbortRef.current = null
   }
 
   if (stage === 'preview' && preview) {
@@ -303,6 +273,11 @@ export default function CsvTools({ units, categories }) {
               disabled={busy}
             />
           </label>
+          {importing && (
+            <button className="btn btn-danger" onClick={cancelImport} type="button">
+              หยุดการนำเข้า
+            </button>
+          )}
         </div>
         {status && <p className="muted small">{status}</p>}
         <p className="hint small">
@@ -322,6 +297,8 @@ export default function CsvTools({ units, categories }) {
       <ImportPreviewModal
         isOpen={importModalOpen}
         onClose={() => setImportModalOpen(false)}
+        onCancel={cancelImport}
+        importing={importing}
         onConfirm={() => confirmImport(importData)}
         importData={importData}
       />

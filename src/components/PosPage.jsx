@@ -13,38 +13,42 @@ import {
 } from 'firebase/firestore'
 import { db } from '../firebase'
 import { formatBaht } from '../utils/format'
-import { baseUnitsPerLevel } from '../utils/priceOptimizer'
 import { useAuth } from '../context/AuthContext'
-import { toPng } from 'html-to-image'
 import { jsPDF } from 'jspdf'
+import JSZip from 'jszip'
+import { addProductToCart, sellableTiers } from '../utils/cart'
+import DocumentTemplate from './DocumentTemplate'
+import { captureA4Document, fitCanvasOnA4 } from '../utils/documentExport'
 
-function sellableTiers(product) {
-  if (product.variants?.length) {
-    return product.variants.flatMap((v) => {
-      const levels = v.useOwnPrice ? v.levels : product.levels
-      const sizes = baseUnitsPerLevel(levels || [])
-      const label = [v.number, v.size].filter(Boolean).join(' ') || 'ไม่ระบุเบอร์'
-      return (levels || []).map((l, i) => ({
-        unitName: l.unitName,
-        price: l.price,
-        variantLabel: label,
-        id: l.id,
-        productId: product.id,
-        baseUnitsPerUnit: sizes[i],
-        tracksStock: product.stock !== null && product.stock !== undefined
-      }))
-    })
+const isMobileDevice = () => /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
+
+function CartItemSelectors({ item, onChange }) {
+  if (item.tiers?.length <= 1) {
+    const unitPrice = Number(item.unitPrice || item.price) || 0
+    return (
+      <span className="muted small">
+        {item.unitName} · ฿{formatBaht(unitPrice)}
+      </span>
+    )
   }
-  const sizes = baseUnitsPerLevel(product.levels || [])
-  return (product.levels || []).map((l, i) => ({
-    unitName: l.unitName,
-    price: l.price,
-    variantLabel: null,
-    id: l.id,
-    productId: product.id,
-    baseUnitsPerUnit: sizes[i],
-    tracksStock: product.stock !== null && product.stock !== undefined
-  }))
+
+  return (
+    <select
+      className="doc-tier-select"
+      value={item.tierKey}
+      onChange={(event) => onChange(event.target.value)}
+      aria-label={`เลือกเบอร์และราคาสำหรับ ${item.productName || item.name}`}
+    >
+      {item.tiers.map((tier) => {
+        const unitPrice = Number(tier.price) || 0
+        return (
+          <option key={`${tier.id}-${tier.variantLabel || ''}`} value={tier.id}>
+            {tier.variantLabel ? `${tier.variantLabel} ` : ''}{tier.unitName} · ฿{formatBaht(unitPrice)}
+          </option>
+        )
+      })}
+    </select>
+  )
 }
 
 function startOfToday() {
@@ -57,23 +61,33 @@ function escapeXml(value) {
   return String(value || '').replace(/[<>&'\"]/g, (char) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[char]))
 }
 
-export default function PosPage() {
+export default function PosPage({ cart: sharedCart, onCartChange, cartCreatedAt, onCartCreatedAt }) {
   const { profile } = useAuth()
   const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
   const [products, setProducts] = useState([])
   const [search, setSearch] = useState('')
-  const [cart, setCart] = useState([]) // [{ key, productId, baseUnitsPerUnit, tracksStock, name, unitName, price, qty }]
+  const cart = sharedCart
+  const setCart = onCartChange
   const [copied, setCopied] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState('')
-  const [customerName, setCustomerName] = useState('')
-  const [customerPhone, setCustomerPhone] = useState('')
-  const [orderNote, setOrderNote] = useState('')
+  const [customerName, setCustomerName] = useState(() => localStorage.getItem('pricebook-cart-customer-name') || '')
+  const [customerPhone, setCustomerPhone] = useState(() => localStorage.getItem('pricebook-cart-customer-phone') || '')
+  const [orderNote, setOrderNote] = useState(() => localStorage.getItem('pricebook-cart-note') || '')
+  const [documentKind, setDocumentKind] = useState(() => localStorage.getItem('pricebook-cart-document-kind') || 'quote')
   const [lastReceipt, setLastReceipt] = useState(null)
+  const [showPreview, setShowPreview] = useState(false)
   const receiptRef = useRef(null)
 
   const [showToday, setShowToday] = useState(false)
   const [todaySales, setTodaySales] = useState([])
+
+  useEffect(() => {
+    localStorage.setItem('pricebook-cart-customer-name', customerName)
+    localStorage.setItem('pricebook-cart-customer-phone', customerPhone)
+    localStorage.setItem('pricebook-cart-note', orderNote)
+    localStorage.setItem('pricebook-cart-document-kind', documentKind)
+  }, [customerName, customerPhone, orderNote, documentKind])
 
   useEffect(() => {
     const q = query(collection(db, 'products'), orderBy('name'))
@@ -104,34 +118,12 @@ export default function PosPage() {
   }, [products, search])
 
   const addToCart = (product, tier) => {
-    if (tier.tracksStock && Number(product.stock ?? 0) < Number(tier.baseUnitsPerUnit || 1)) {
-      setSaveMsg(`สต็อกสินค้าไม่พอ: ${product.name}`)
-      return
-    }
-    setCart((c) => {
-      const key = `${product.id}-${tier.variantLabel || ''}-${tier.unitName}`
-      const existing = c.find((it) => it.key === key)
-      if (existing) {
-        const nextQty = itMaxQty(existing, existing.qty + 1)
-        return c.map((it) => (it.key === key ? { ...it, qty: nextQty } : it))
-      }
-      return [
-        ...c,
-        {
-          key,
-          productId: tier.productId,
-          baseUnitsPerUnit: tier.baseUnitsPerUnit,
-          availableStock: tier.tracksStock ? Number(product.stock ?? 0) : null,
-          tracksStock: tier.tracksStock,
-          name: tier.variantLabel ? `${product.name} (${tier.variantLabel})` : product.name,
-          unitName: tier.unitName,
-          price: Number(tier.price) || 0,
-          qty: 1
-        }
-      ]
-    })
+    if (cart.length === 0) onCartCreatedAt(new Date())
+    const result = addProductToCart(cart, product, tier)
+    setCart(result.cart)
+    if (result.error) setSaveMsg(result.error)
+    else setSaveMsg('')
     setSearch('')
-    setSaveMsg('')
   }
 
   const itMaxQty = (item, qty) => item.tracksStock && item.baseUnitsPerUnit ? Math.min(qty, Math.floor(item.availableStock / item.baseUnitsPerUnit)) : qty
@@ -153,16 +145,69 @@ export default function PosPage() {
   const removeItem = (key) => setCart((c) => c.filter((it) => it.key !== key))
   const clearCart = ({ keepMessage = false } = {}) => {
     setCart([])
+    onCartCreatedAt(null)
+    localStorage.removeItem('pricebook-cart-customer-name')
+    localStorage.removeItem('pricebook-cart-customer-phone')
+    localStorage.removeItem('pricebook-cart-note')
     if (!keepMessage) setSaveMsg('')
+  }
+
+  const changeTier = (itemKey, tierKey) => {
+    setCart((current) => current.map((item) => {
+      if (item.key !== itemKey) return item
+      const tier = item.tiers?.find((entry) => entry.id === tierKey)
+      if (!tier) return item
+      const baseUnitsPerUnit = Number(tier.baseUnitsPerUnit || 1)
+      const baseUnitPrice = Number(tier.price) || 0
+      const price = baseUnitPrice * baseUnitsPerUnit
+      return {
+        ...item,
+        tierKey: tier.id,
+        name: tier.variantLabel ? `${item.productName} (${tier.variantLabel})` : item.productName,
+        unitName: tier.unitName,
+        unitPrice: price,
+        baseUnitPrice,
+        price,
+        baseUnitsPerUnit,
+        baseUnitName: item.baseUnitName || 'ชิ้น',
+        tracksStock: tier.tracksStock,
+        availableStock: tier.tracksStock ? item.availableStock : null
+      }
+    }))
   }
 
   const total = cart.reduce((sum, it) => sum + it.price * it.qty, 0)
 
+  const previewDocument = useMemo(() => {
+    if (!cart.length) return null
+    return {
+      number: `PRE-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}`,
+      type: documentKind === 'receipt' ? 'receipt' : 'quote',
+      items: cart.map((it) => ({
+        key: it.key,
+        productId: it.productId,
+        productName: it.productName,
+        name: it.name,
+        unitName: it.unitName,
+        price: it.price,
+        qty: it.qty,
+        baseUnitsPerUnit: it.baseUnitsPerUnit || 1
+      })),
+      total,
+      partyName: customerName.trim(),
+      partyPhone: customerPhone.trim(),
+      note: orderNote.trim(),
+      createdAt: new Date(),
+      issuedAt: new Date(),
+      createdByName: profile?.name || ''
+    }
+  }, [cart, customerName, customerPhone, documentKind, orderNote, profile?.name, total])
+
   const receiptText = () => {
-    const source = lastReceipt || { items: cart, total, createdAt: new Date(), customerName, customerPhone, orderNote, number: 'ร่าง' }
-    const lines = source.items.map((it) => `${it.name} (${it.unitName}) x${it.qty} = ฿${formatBaht(it.price * it.qty)}`)
+    const source = lastReceipt || previewDocument || { items: cart, total, createdAt: new Date(), customerName, customerPhone, orderNote, number: 'ร่าง' }
+    const lines = (source.items || []).map((it) => `${it.name} (${it.unitName}) x${it.qty} = ฿${formatBaht(it.price * it.qty)}`)
     const now = new Date().toLocaleString('th-TH')
-    return [`ใบเสร็จ ${source.number || ''} - ${source.createdAt?.toLocaleString?.('th-TH') || now}`, source.customerName ? `ลูกค้า: ${source.customerName}` : '', ...lines, '', `รวมทั้งหมด: ฿${formatBaht(source.total)}`].filter(Boolean).join('\n')
+    return [`${source.type === 'quote' ? 'ใบเสนอราคา' : 'ใบเสร็จ'} ${source.number || ''} - ${source.createdAt?.toLocaleString?.('th-TH') || now}`, source.customerName ? `ลูกค้า: ${source.customerName}` : '', ...lines, '', `รวมทั้งหมด: ฿${formatBaht(source.total)}`].filter(Boolean).join('\n')
   }
 
   const copyReceipt = async () => {
@@ -177,29 +222,72 @@ export default function PosPage() {
 
   const downloadReceiptImage = async () => {
     if (!receiptRef.current) return
-    const source = lastReceipt || { number: 'draft' }
-    const dataUrl = await toPng(receiptRef.current, { pixelRatio: 2, backgroundColor: '#ffffff', skipFonts: true })
-    const link = document.createElement('a')
-    link.href = dataUrl
-    link.download = `${source.number || 'receipt'}.png`
-    link.click()
+    const source = lastReceipt || previewDocument || { number: 'draft' }
+    const pages = Array.from(receiptRef.current.querySelectorAll('.document-template'))
+    if (!pages.length) return
+
+    if (pages.length > 1 && !isMobileDevice()) {
+      const zip = new JSZip()
+      for (const [index, paper] of pages.entries()) {
+        const canvas = await captureA4Document(paper)
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+        zip.file(`${(source.number || 'receipt')}-page-${index + 1}.png`, blob)
+      }
+      const zipBlob = await zip.generateAsync({ type: 'blob' })
+      const objectUrl = URL.createObjectURL(zipBlob)
+      const link = document.createElement('a')
+      link.href = objectUrl
+      link.download = `${source.number || 'receipt'}.zip`
+      link.rel = 'noopener'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+      return
+    }
+
+    for (const [index, paper] of pages.entries()) {
+      const canvas = await captureA4Document(paper)
+      const dataUrl = canvas.toDataURL('image/png')
+      const link = document.createElement('a')
+      link.href = dataUrl
+      link.download = `${source.number || 'receipt'}${pages.length > 1 ? `-${index + 1}` : ''}.png`
+      link.rel = 'noopener'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+    }
   }
 
   const downloadReceiptPdf = async () => {
     if (!receiptRef.current) return
-    const source = lastReceipt || { number: 'draft' }
-    const dataUrl = await toPng(receiptRef.current, { pixelRatio: 2, backgroundColor: '#ffffff', skipFonts: true })
+    const source = lastReceipt || previewDocument || { number: 'draft' }
+    const pages = Array.from(receiptRef.current.querySelectorAll('.document-template'))
+    if (!pages.length) return
+
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
-    const width = 180
-    const height = (receiptRef.current.offsetHeight * width) / receiptRef.current.offsetWidth
-    pdf.addImage(dataUrl, 'PNG', 15, 15, width, height)
+    for (const [index, paper] of pages.entries()) {
+      const canvas = await captureA4Document(paper)
+      const dataUrl = canvas.toDataURL('image/png')
+      const { x, y, width, height } = fitCanvasOnA4(canvas)
+      if (index > 0) pdf.addPage()
+      pdf.addImage(dataUrl, 'PNG', x, y, width, height, undefined, 'FAST')
+    }
     pdf.save(`${source.number || 'receipt'}.pdf`)
+  }
+
+  const previewCartDocument = () => {
+    if (cart.length === 0) return
+    setShowPreview(true)
   }
 
   const shareReceipt = async () => {
     if (!receiptRef.current) return
     const source = lastReceipt || { number: 'draft' }
-    const dataUrl = await toPng(receiptRef.current, { pixelRatio: 2, backgroundColor: '#ffffff', skipFonts: true })
+    const paper = receiptRef.current.querySelector('.document-template')
+    if (!paper) return
+    const canvas = await captureA4Document(paper)
+    const dataUrl = canvas.toDataURL('image/png')
     const response = await fetch(dataUrl)
     const file = new File([await response.blob()], `${source.number || 'receipt'}.png`, { type: 'image/png' })
     if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
@@ -215,14 +303,20 @@ export default function PosPage() {
     setSaveMsg('')
     try {
       const saleRef = doc(collection(db, 'sales'))
-      const saleItems = cart.map((it) => ({
-        productId: it.productId || null,
-        name: it.name,
-        unitName: it.unitName,
-        price: it.price,
-        qty: it.qty,
-        baseUnitsPerUnit: it.baseUnitsPerUnit || 1
-      }))
+      const saleItems = cart.map((it) => {
+        const baseUnitPrice = it.baseUnitPrice ?? Number(it.unitPrice ?? it.price ?? 0)
+        const unitPrice = Number.isFinite(baseUnitPrice) ? baseUnitPrice : 0
+        return {
+          productId: it.productId || null,
+          name: it.name,
+          unitName: it.unitName,
+          baseUnitPrice: unitPrice,
+          unitPrice,
+          price: it.price,
+          qty: it.qty,
+          baseUnitsPerUnit: it.baseUnitsPerUnit || 1
+        }
+      })
       await runTransaction(db, async (tx) => {
         const stockDeductions = new Map()
         cart.forEach((it) => {
@@ -245,6 +339,7 @@ export default function PosPage() {
         tx.set(saleRef, {
           number: `SO-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${saleRef.id.slice(0, 5).toUpperCase()}`,
           type: 'sale',
+          documentKind: documentKind === 'receipt' ? 'receipt' : 'quote',
           status: 'completed',
           items: saleItems,
           total,
@@ -257,7 +352,7 @@ export default function PosPage() {
         })
       })
 
-      setLastReceipt({ number: `SO-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${saleRef.id.slice(0, 5).toUpperCase()}`, items: saleItems, total, customerName, customerPhone, orderNote, createdAt: new Date() })
+      setLastReceipt({ number: `SO-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${saleRef.id.slice(0, 5).toUpperCase()}`, items: saleItems, total, customerName, customerPhone, orderNote, createdAt: new Date(), soldByName: profile?.name || '', documentKind })
       setSaveMsg('✓ บันทึกการขายและตัดสต็อกสำเร็จแล้ว')
       clearCart({ keepMessage: true })
       setCustomerName('')
@@ -274,12 +369,17 @@ export default function PosPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <h2>คิดเงิน</h2>
+        <h2>ตะกร้า</h2>
+        {cart.length > 0 && <button type="button" className="btn btn-danger" onClick={() => { if (window.confirm('คุณต้องการลบสินค้าทั้งหมดในตะกร้าใช่หรือไม่?')) clearCart() }}>🗑️ ล้างตะกร้า</button>}
         {canEdit && (
           <button type="button" className="btn btn-ghost" onClick={() => setShowToday((s) => !s)}>
             📊 ยอดขายวันนี้
           </button>
         )}
+      </div>
+      <div className="cart-meta">
+        <span>ผู้ขาย/ผู้รับออเดอร์: <strong>{profile?.name || '-'}</strong></span>
+        <span>เวลาเริ่มรายการ: <strong>{new Date(cartCreatedAt || Date.now()).toLocaleString('th-TH')}</strong></span>
       </div>
       <p className="muted small">
         {canEdit ? 'กด "บันทึกการขาย" เพื่อเก็บยอดขายและตัดสต็อกอัตโนมัติ' : 'เครื่องมือคำนวณยอด ดูอย่างเดียว'}
@@ -291,6 +391,19 @@ export default function PosPage() {
         <input className="search-input" placeholder="หมายเหตุ / รายละเอียดออร์เดอร์" value={orderNote} onChange={(e) => setOrderNote(e.target.value)} />
       </div>
 
+      {cart.length > 0 && (
+        <div className="field-row">
+          <label className="field checkbox-field">
+            <input type="radio" name="cart-document-kind" checked={documentKind === 'quote'} onChange={() => setDocumentKind('quote')} />
+            <span>ใบเสนอราคา</span>
+          </label>
+          <label className="field checkbox-field">
+            <input type="radio" name="cart-document-kind" checked={documentKind === 'receipt'} onChange={() => setDocumentKind('receipt')} />
+            <span>ใบเสร็จรับเงิน</span>
+          </label>
+        </div>
+      )}
+
       {lastReceipt && (
         <div className="form-card pos-receipt-actions">
           <strong>เอกสารล่าสุด: {lastReceipt.number}</strong>
@@ -298,12 +411,21 @@ export default function PosPage() {
             <button type="button" className="btn btn-ghost" onClick={downloadReceiptPdf}>บันทึก PDF</button>
             <button type="button" className="btn btn-ghost" onClick={downloadReceiptImage}>บันทึกรูปภาพ</button>
             <button type="button" className="btn btn-ghost" onClick={shareReceipt}>แชร์</button>
+            <button type="button" className="btn btn-primary" onClick={() => { setLastReceipt(null); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>กลับไปตะกร้า</button>
           </div>
-          <div ref={receiptRef} className="receipt-preview">
-            <h3>ใบเสร็จ {lastReceipt.number}</h3>
-            {lastReceipt.customerName && <p>ลูกค้า: {lastReceipt.customerName}</p>}
-            {lastReceipt.items.map((item, index) => <div className="calc-line" key={`${item.productId || item.name}-${item.unitName}-${index}`}><span>{item.name} x{item.qty}</span><span>฿{formatBaht(item.price * item.qty)}</span></div>)}
-            <div className="calc-total"><span>รวมทั้งหมด</span><span>฿{formatBaht(lastReceipt.total)}</span></div>
+          <div ref={receiptRef} className="document-preview-frame receipt-preview">
+            <div className="document-preview-paper"><DocumentTemplate
+              document={{
+                ...lastReceipt,
+                type: lastReceipt.documentKind === 'receipt' ? 'receipt' : 'quote',
+                partyName: lastReceipt.customerName,
+                partyPhone: lastReceipt.customerPhone,
+                createdByName: lastReceipt.soldByName,
+                note: lastReceipt.orderNote
+              }}
+              profile={profile}
+              type={lastReceipt.documentKind === 'receipt' ? 'receipt' : 'quote'}
+            /></div>
           </div>
         </div>
       )}
@@ -385,29 +507,34 @@ export default function PosPage() {
         </div>
       ) : (
         <div className="pos-cart">
-          {cart.map((it) => (
-            <div key={it.key} className="pos-cart-row">
-              <div className="pos-cart-info">
-                <span className="pos-cart-name">{it.name}</span>
-                <span className="muted small">
-                  {it.unitName} · ฿{formatBaht(it.price)}/หน่วย
-                </span>
-              </div>
-              <div className="pos-cart-qty">
-                <button type="button" className="icon-btn" onClick={() => updateQty(it.key, it.qty - 1)}>
-                  −
+          {cart.map((it) => {
+            const unitBreakdown = Number(it.baseUnitsPerUnit || 1) > 1
+              ? `฿${formatBaht(it.baseUnitPrice || 0)} × ${it.baseUnitsPerUnit} × ${it.qty} = ฿${formatBaht(it.price * it.qty)}`
+              : `฿${formatBaht(it.price)} × ${it.qty} = ฿${formatBaht(it.price * it.qty)}`
+
+            return (
+              <div key={it.key} className="pos-cart-row">
+                <div className="pos-cart-info">
+                  <span className="pos-cart-name">{it.name}</span>
+                  <CartItemSelectors item={it} onChange={(tierKey) => changeTier(it.key, tierKey)} />
+                  <small className="muted small">{unitBreakdown}</small>
+                </div>
+                <div className="pos-cart-qty">
+                  <button type="button" className="icon-btn" onClick={() => updateQty(it.key, it.qty - 1)}>
+                    −
+                  </button>
+                  <span>{it.qty}</span>
+                  <button type="button" className="icon-btn" onClick={() => updateQty(it.key, it.qty + 1)}>
+                    +
+                  </button>
+                </div>
+                <span className="pos-cart-line-total">฿{formatBaht(it.price * it.qty)}</span>
+                <button type="button" className="icon-btn danger" onClick={() => removeItem(it.key)}>
+                  ✕
                 </button>
-                <span>{it.qty}</span>
-                <button type="button" className="icon-btn" onClick={() => updateQty(it.key, it.qty + 1)}>
-                  +
-                </button>
               </div>
-              <span className="pos-cart-line-total">฿{formatBaht(it.price * it.qty)}</span>
-              <button type="button" className="icon-btn danger" onClick={() => removeItem(it.key)}>
-                ✕
-              </button>
-            </div>
-          ))}
+            )
+          })}
 
           <div className="pos-total-row">
             <span>รวมทั้งหมด</span>
@@ -417,8 +544,11 @@ export default function PosPage() {
           {saveMsg && <p className="muted small">{saveMsg}</p>}
 
           <div className="form-actions">
-            <button type="button" className="btn btn-ghost" onClick={clearCart}>
-              ล้างบิล
+            <button type="button" className="btn btn-danger" onClick={() => { if (window.confirm('คุณต้องการลบสินค้าทั้งหมดในตะกร้าใช่หรือไม่?')) clearCart() }}>
+              🗑️ ล้างตะกร้า
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={previewCartDocument}>
+              👁️ Preview เอกสาร
             </button>
             <button type="button" className="btn btn-ghost" onClick={copyReceipt}>
               {copied ? '✓ คัดลอกแล้ว' : 'คัดลอกใบเสร็จ'}
@@ -435,10 +565,61 @@ export default function PosPage() {
         </div>
       )}
 
+      {showPreview && previewDocument && (() => {
+        const pages = Array.isArray(previewDocument.items) && previewDocument.items.length > 0
+          ? Array.from({ length: Math.max(1, Math.ceil(previewDocument.items.length / 10)) }, (_, index) => ({
+              ...previewDocument,
+              partyName: customerName,
+              partyPhone: customerPhone,
+              createdByName: profile?.name || '',
+              note: orderNote,
+              items: previewDocument.items.slice(index * 10, (index + 1) * 10)
+            }))
+          : [{
+              ...previewDocument,
+              partyName: customerName,
+              partyPhone: customerPhone,
+              createdByName: profile?.name || '',
+              note: orderNote,
+              items: previewDocument.items || []
+            }]
+
+        return (
+          <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowPreview(false) }}>
+            <div className="modal-card document-preview-modal" role="dialog" aria-modal="true">
+              <div className="page-head">
+                <h3>Preview เอกสาร</h3>
+                <button className="icon-btn" type="button" onClick={() => setShowPreview(false)} aria-label="ปิด">✕</button>
+              </div>
+              <div className="preview-controls">
+                <button type="button" className="btn btn-ghost" onClick={downloadReceiptPdf}>ดาวน์โหลด PDF</button>
+                <button type="button" className="btn btn-ghost" onClick={downloadReceiptImage}>ดาวน์โหลดรูปภาพ</button>
+                <button type="button" className="btn btn-ghost" onClick={() => setShowPreview(false)}>ปิด</button>
+              </div>
+              <div ref={receiptRef} className="document-preview-frame custom-scrollbar">
+                <div className="document-preview-paper document-preview-paper--multi">
+                  {pages.map((page, index) => (
+                    <DocumentTemplate
+                      key={`preview-page-${index}`}
+                      document={page}
+                      profile={profile}
+                      type={documentKind === 'receipt' ? 'receipt' : 'quote'}
+                      pageIndex={index}
+                      totalPages={pages.length}
+                      pageItems={page.items}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+
       <div className="print-only pos-receipt-print">
-        <h3>ใบเสร็จ</h3>
+        <h3>{documentKind === 'receipt' ? 'ใบเสร็จ' : 'ใบเสนอราคา'}</h3>
         <p>{(lastReceipt?.createdAt || new Date()).toLocaleString('th-TH')}</p>
-        {lastReceipt?.customerName && <p>ลูกค้า: {lastReceipt.customerName}</p>}
+        {(lastReceipt?.customerName || customerName) && <p>ลูกค้า: {lastReceipt?.customerName || customerName}</p>}
         {(lastReceipt?.items || cart).map((it) => (
           <div key={it.key} className="pos-cart-row">
             <span>

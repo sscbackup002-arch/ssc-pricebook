@@ -5,17 +5,8 @@ export default function ProductGridCard({ product, onOpen, selectable, selected,
   const cover = product.images?.[0] || product.image
 
   return (
-    <div className={`grid-tile ${pending ? 'pending' : ''}`}>
-      {selectable && (
-        <input
-          type="checkbox"
-          className="select-checkbox grid-tile-checkbox"
-          checked={!!selected}
-          onChange={onToggleSelect}
-          onClick={(e) => e.stopPropagation()}
-        />
-      )}
-      <button type="button" className="grid-tile-btn" onClick={() => onOpen(product)}>
+    <div className={`grid-tile ${pending ? 'pending' : ''} ${selectable && selected ? 'selected' : ''}`}>
+      <button type="button" className="grid-tile-btn" onClick={() => selectable ? onToggleSelect() : onOpen(product)} aria-pressed={selectable ? selected : undefined}>
         {cover ? (
           <img src={cover} alt={product.name} className="grid-tile-image" />
         ) : (
@@ -23,6 +14,7 @@ export default function ProductGridCard({ product, onOpen, selectable, selected,
             <span className="grid-tile-placeholder">🏷️</span>
           </div>
         )}
+        {selectable && selected && <span className="selection-check" aria-label="เลือกแล้ว">✓</span>}
         <div className="grid-tile-overlay">
           <h3 className="grid-tile-name">{product.name}</h3>
           {product.code && <p className="grid-tile-code">{product.code}</p>}

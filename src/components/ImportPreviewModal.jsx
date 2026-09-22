@@ -1,9 +1,21 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 
-const ImportPreviewModal = ({ isOpen, onClose, onConfirm, importData }) => {
+const ImportPreviewModal = ({ isOpen, onClose, onConfirm, onCancel, importing, importData }) => {
+	const products = importData?.products || []
+	const summary = importData?.summary || { total: 0, newCount: 0, updateCount: 0, invalidCount: 0 }
+	const [page, setPage] = useState(1)
+	const [zoom, setZoom] = useState(100)
+	const pageSize = 50
+	const totalPages = Math.max(1, Math.ceil(products.length / pageSize))
+	const visibleProducts = products.slice((page - 1) * pageSize, page * pageSize)
+
+	useEffect(() => {
+		setPage(1)
+		setZoom(100)
+	}, [isOpen, importData])
+
 	if (!isOpen || !importData) return null
-
-	const { products, summary } = importData
 
 	const getStatusBadge = (status) => {
 		switch (status) {
@@ -18,29 +30,30 @@ const ImportPreviewModal = ({ isOpen, onClose, onConfirm, importData }) => {
 		}
 	}
 
-	return (
-		<div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black bg-opacity-50">
-			<div className="w-full max-w-5xl max-h-[90vh] flex flex-col bg-white rounded-xl shadow-2xl overflow-hidden">
+	return createPortal(
+		<div className="import-preview-overlay" onMouseDown={(event) => { if (!importing && event.target === event.currentTarget) onClose() }}>
+			<div className="import-preview-modal" role="dialog" aria-modal="true" aria-labelledby="import-preview-title">
         
 				{/* Modal Header */}
-				<div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center bg-gray-50">
+				<div className="import-preview-header">
 					<div>
-						<h3 className="text-lg font-bold text-gray-800">ตรวจสอบรายการนำเข้าสินค้า</h3>
-						<p className="text-xs text-gray-500 mt-1">
+						<h3 id="import-preview-title">ตรวจสอบรายการนำเข้าสินค้า</h3>
+						<p>
 							สรุป: ทั้งหมด {summary.total} รายการ | 
 							<span className="text-green-600 font-medium ml-1">สร้างใหม่ {summary.newCount}</span> | 
 							<span className="text-yellow-600 font-medium ml-1">อัปเดต {summary.updateCount}</span> | 
 							<span className="text-red-600 font-medium ml-1">ข้อผิดพลาด {summary.invalidCount}</span>
 						</p>
 					</div>
-					<button onClick={onClose} className="text-gray-400 hover:text-gray-600 font-bold text-xl">&times;</button>
+					<button type="button" onClick={onClose} className="icon-btn" aria-label="ปิด" disabled={importing}>✕</button>
 				</div>
 
 				{/* Modal Body / Responsive Table */}
-				<div className="flex-1 overflow-y-auto p-4 sm:p-6">
-					<div className="overflow-x-auto border border-gray-200 rounded-lg">
-						<table className="w-full text-sm text-left text-gray-600">
-							<thead className="text-xs text-gray-700 uppercase bg-gray-100 border-b">
+				<div className="import-preview-body custom-scrollbar">
+					<div className="import-preview-zoom" style={{ transform: `scale(${zoom / 100})` }}>
+						<div className="import-preview-table-wrap">
+						<table className="import-preview-table">
+							<thead>
 								<tr>
 									<th className="px-4 py-3">สถานะ</th>
 									<th className="px-4 py-3">SKU / รหัส</th>
@@ -52,7 +65,7 @@ const ImportPreviewModal = ({ isOpen, onClose, onConfirm, importData }) => {
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-gray-200">
-								{products.map((item, idx) => (
+								{visibleProducts.map((item, idx) => (
 									<tr key={item.sku || idx} className={item.status === 'invalid' ? 'bg-red-50' : 'hover:bg-gray-50'}>
 										<td className="px-4 py-3 whitespace-nowrap">{getStatusBadge(item.status)}</td>
 										<td className="px-4 py-3 font-mono font-medium text-gray-900">{item.sku || '-'}</td>
@@ -79,31 +92,33 @@ const ImportPreviewModal = ({ isOpen, onClose, onConfirm, importData }) => {
 						</table>
 					</div>
 				</div>
+				</div>
 
 				{/* Modal Footer */}
-				<div className="px-6 py-4 border-t border-gray-200 bg-gray-50 flex flex-col sm:flex-row justify-between items-center gap-3">
-					<div className="text-xs text-gray-500">
+				<div className="import-preview-footer">
+					<div className="import-preview-note">
 						* หากมีสินค้าเดิม ระบบจะทำการอัปเดตข้อมูลราคาและข้อมูลหมวดหมู่ให้อัตโนมัติ
 					</div>
-					<div className="flex gap-2 w-full sm:w-auto">
-						<button
-							onClick={onClose}
-							className="w-full sm:w-auto px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-100"
-						>
-							ยกเลิก
+					<div className="preview-controls">
+						{totalPages > 1 && <><button type="button" className="btn btn-ghost" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page === 1}>หน้าก่อนหน้า</button><span>หน้า <input aria-label="เลขหน้า" type="number" min="1" max={totalPages} value={page} onChange={(event) => setPage(Math.min(totalPages, Math.max(1, Number(event.target.value) || 1)))} /> จาก {totalPages}</span><button type="button" className="btn btn-ghost" onClick={() => setPage((current) => Math.min(totalPages, current + 1))} disabled={page === totalPages}>หน้าถัดไป</button></>}
+						<button type="button" className="btn btn-ghost" onClick={() => setZoom((current) => Math.max(50, current - 10))}>−</button><span>{zoom}%</span><button type="button" className="btn btn-ghost" onClick={() => setZoom((current) => Math.min(200, current + 10))}>+</button><button type="button" className="btn btn-ghost" onClick={() => setZoom(100)}>พอดีหน้าจอ</button>
+					</div>
+					<div className="form-actions">
+						<button onClick={importing ? onCancel : onClose} className="btn btn-ghost" type="button">
+							{importing ? 'หยุดการนำเข้า' : 'ยกเลิก'}
 						</button>
 						<button
 							onClick={() => onConfirm(importData)}
-							disabled={(summary.total - summary.invalidCount) === 0}
-							className="w-full sm:w-auto px-5 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+							disabled={importing || (summary.total - summary.invalidCount) === 0}
+							className="btn btn-primary"
 						>
-							ยืนยันการนำเข้า ({summary.total - summary.invalidCount})
+							{importing ? 'กำลังนำเข้า...' : `ยืนยันการนำเข้า (${summary.total - summary.invalidCount})`}
 						</button>
 					</div>
 				</div>
 
 			</div>
-		</div>
+		</div>, document.body
 	)
 }
 

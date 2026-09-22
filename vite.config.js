@@ -4,6 +4,18 @@ import { VitePWA } from 'vite-plugin-pwa'
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore'],
+          spreadsheet: ['xlsx', 'papaparse'],
+          documents: ['jspdf', 'html-to-image']
+        }
+      }
+    }
+  },
   plugins: [
     react(),
     VitePWA({

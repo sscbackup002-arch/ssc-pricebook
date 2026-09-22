@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   collection,
   deleteDoc,
@@ -25,6 +25,16 @@ export default function StaffManager() {
   const [editingPin, setEditingPin] = useState(null)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
+  const [expandedPin, setExpandedPin] = useState(null)
+  const staffListRef = useRef(null)
+
+  useEffect(() => {
+    const handleOutsideClick = (event) => {
+      if (staffListRef.current && !staffListRef.current.contains(event.target)) setExpandedPin(null)
+    }
+    document.addEventListener('mousedown', handleOutsideClick)
+    return () => document.removeEventListener('mousedown', handleOutsideClick)
+  }, [])
 
   const load = async () => {
     setLoading(true)
@@ -117,6 +127,7 @@ export default function StaffManager() {
   }
 
   const edit = (s) => {
+    setExpandedPin(s.pin)
     setForm({ name: s.name || '', pin: s.pin, role: s.role })
     setEditingPin(s.pin)
     setErr('')
@@ -192,21 +203,27 @@ export default function StaffManager() {
 
       {loading && <p className="muted">กำลังโหลด...</p>}
 
-      <div className="product-list">
+      <div className="product-list staff-list" ref={staffListRef}>
         {staff.map((s) => (
-          <div key={s.pin} className={`product-card ${s.active ? '' : 'pending'}`}>
-            <div className="product-card-head" style={{ cursor: 'default' }}>
+          <div
+            key={s.pin}
+            className={`product-card staff-card ${s.active ? '' : 'pending'} ${expandedPin === s.pin ? 'staff-card-expanded' : ''}`}
+            onClick={() => setExpandedPin((current) => current === s.pin ? null : s.pin)}
+          >
+            <div className="product-card-head staff-card-head">
               <div>
                 <h3>{s.name || '(ไม่มีชื่อ)'}</h3>
                 <span className="tag">{ROLE_LABEL[s.role] || s.role}</span>
               </div>
               <div className="head-right">
                 <span className={`status-pill ${s.active ? 'ready' : 'pending'}`}>
-                  {s.active ? `PIN: ${s.pin}` : 'ปิดใช้งาน'}
+                  {s.active ? 'ใช้งานอยู่' : 'ปิดใช้งาน'}
                 </span>
+                <span className="chevron">{expandedPin === s.pin ? '▴' : '▾'}</span>
               </div>
             </div>
-            <div className="product-card-body">
+            {expandedPin === s.pin && <div className="product-card-body staff-card-actions" onClick={(event) => event.stopPropagation()}>
+              <p className="muted small">PIN: {s.pin}</p>
               <div className="form-actions">
                 <button className="btn btn-ghost" onClick={() => edit(s)}>
                   แก้ไข
@@ -218,7 +235,7 @@ export default function StaffManager() {
                   ลบ
                 </button>
               </div>
-            </div>
+            </div>}
           </div>
         ))}
         {!loading && staff.length === 0 && <p className="muted small">ยังไม่มีพนักงานในระบบ</p>}

@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import ProductDetailPanel from './ProductDetailPanel'
 
-export default function ProductDetailModal({ product, onClose, onEdit, onDelete, onDuplicate, onStockChange }) {
+export default function ProductDetailModal({ product, onClose, onEdit, onDelete, onDuplicate, onStockChange, onAddToCart }) {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') onClose()
@@ -12,7 +12,7 @@ export default function ProductDetailModal({ product, onClose, onEdit, onDelete,
 
   if (!product) return null
 
-  const metaLine = [product.code, product.number, product.size].filter(Boolean).join(' · ')
+  const metaLine = [product.code].filter(Boolean).join(' · ')
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -42,6 +42,7 @@ export default function ProductDetailModal({ product, onClose, onEdit, onDelete,
               onDuplicate(p)
             }}
             onStockChange={onStockChange}
+            onAddToCart={onAddToCart}
           />
         </div>
       </div>

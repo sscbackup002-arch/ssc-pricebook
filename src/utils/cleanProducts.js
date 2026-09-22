@@ -1,4 +1,4 @@
-import { collection, getDocs, writeBatch, doc } from 'firebase/firestore';
+import { collection, getDocs, writeBatch, doc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase'; // adjust path if needed
 
 export const handleCleanDuplicateProducts = async () => {
@@ -11,6 +11,7 @@ export const handleCleanDuplicateProducts = async () => {
 
     querySnapshot.forEach((docSnap) => {
       const data = docSnap.data();
+      if (data.deletedAt) return;
       const normalizedName = (data.name || '').trim().toLowerCase();
 
       if (!normalizedName) return;
@@ -27,16 +28,16 @@ export const handleCleanDuplicateProducts = async () => {
       return;
     }
 
-    const batch = writeBatch(db);
-    duplicateDocIds.forEach((id) => {
-      batch.delete(doc(db, 'products', id));
-    });
-
-    await batch.commit();
-    alert(`เคลียร์สินค้าซ้ำสำเร็จ ลบไปทั้งหมด ${duplicateDocIds.length} รายการ`);
-    window.location.reload();
+    for (let index = 0; index < duplicateDocIds.length; index += 400) {
+      const batch = writeBatch(db);
+      duplicateDocIds.slice(index, index + 400).forEach((id) => {
+        batch.update(doc(db, 'products', id), { deletedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      });
+      await batch.commit();
+    }
+    alert(`ย้ายสินค้าชื่อซ้ำไปถังขยะแล้ว ${duplicateDocIds.length} รายการ`);
   } catch (error) {
     console.error('Error cleaning duplicates:', error);
-    alert('เกิดข้อผิดพลาดในการลบข้อมูล');
+    alert(`เคลียร์สินค้าชื่อซ้ำไม่สำเร็จ: ${error.message}`);
   }
 };

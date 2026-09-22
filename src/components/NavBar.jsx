@@ -16,6 +16,7 @@ export default function NavBar({ tab, setTab, onAdd, items, showAdd }) {
             {it.icon}
           </span>
           <span>{it.label}</span>
+          {it.badge > 0 && <span className="nav-badge">{it.badge > 99 ? '99+' : it.badge}</span>}
         </button>
       ))}
     </nav>

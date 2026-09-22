@@ -1,4 +1,7 @@
-import { useState } from 'react'
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
+import { db } from '../firebase'
+import PortalPicker from './PortalPicker'
+import { uniqueByName } from '../utils/productTaxonomy'
 
 let uid = 0
 const nextId = () => `lvl-${Date.now()}-${uid++}`
@@ -7,8 +10,10 @@ export function emptyLevel() {
   return { id: nextId(), unitName: '', price: '', qtyToNext: '' }
 }
 
-// levels: [{id, unitName, price, qtyToNext}] เรียงจากหน่วยใหญ่สุด -> เล็กสุด (หน่วยฐาน)
+// levels: [{id, unitName, price, qtyToNext}] เรียงจากหน่วยใหญ่สุด -> เล็กสุด (หน่วยฐาน) — ลำดับจริงในข้อมูลไม่เปลี่ยน แค่กลับด้านตอนแสดงผล
 export default function UnitTierEditor({ levels, onChange, savedUnits }) {
+  const unitOptions = uniqueByName(savedUnits || []).map((unit) => (typeof unit === 'string' ? unit : unit?.name || '')).filter(Boolean)
+
   const update = (id, patch) => {
     onChange(levels.map((l) => (l.id === id ? { ...l, ...patch } : l)))
   }
@@ -18,28 +23,46 @@ export default function UnitTierEditor({ levels, onChange, savedUnits }) {
   }
 
   const addLevel = () => {
-    onChange([...levels, emptyLevel()])
+    onChange([emptyLevel(), ...levels])
   }
+
+  const handleQuickAddUnit = async (nextName) => {
+    const trimmed = (nextName || '').trim()
+    if (!trimmed) return
+    const exists = unitOptions.some((name) => name.trim().toLowerCase() === trimmed.toLowerCase())
+    if (exists) return
+
+    await addDoc(collection(db, 'units'), {
+      name: trimmed,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    })
+  }
+
+  const displayLevels = [...levels].reverse()
 
   return (
     <div className="tier-editor">
       <div className="tier-header">
         <span>หน่วย</span>
         <span>ราคา (บาท)</span>
-        <span>เท่ากับกี่หน่วยถัดไป</span>
+        <span>เท่ากับกี่หน่วยด้านบน</span>
         <span></span>
       </div>
 
-      {levels.map((lvl, i) => {
-        const isLast = i === levels.length - 1
+      {displayLevels.map((lvl, i) => {
+        const isBase = i === 0
         return (
           <div className="tier-row" key={lvl.id}>
-            <input
-              list="saved-units"
-              className="tier-unit-input"
-              placeholder="เช่น ลัง / โหล / ชิ้น"
+            <PortalPicker
+              label="เลือกหน่วยนับ"
+              placeholder="เลือกหน่วยนับ"
+              options={unitOptions}
               value={lvl.unitName}
-              onChange={(e) => update(lvl.id, { unitName: e.target.value })}
+              onChange={(unitName) => update(lvl.id, { unitName })}
+              allowAdd
+              onAddOption={handleQuickAddUnit}
+              addLabel="เพิ่มหน่วย"
             />
             <div className="tier-price-input">
               <span className="prefix">฿</span>
@@ -53,7 +76,7 @@ export default function UnitTierEditor({ levels, onChange, savedUnits }) {
                 onChange={(e) => update(lvl.id, { price: e.target.value })}
               />
             </div>
-            {!isLast ? (
+            {!isBase ? (
               <input
                 type="number"
                 inputMode="numeric"
@@ -79,18 +102,12 @@ export default function UnitTierEditor({ levels, onChange, savedUnits }) {
         )
       })}
 
-      <datalist id="saved-units">
-        {(savedUnits || []).map((u) => (
-          <option key={u.id} value={u.name} />
-        ))}
-      </datalist>
-
       <button type="button" className="btn btn-ghost" onClick={addLevel}>
         + เพิ่ม Step หน่วย/ราคา
       </button>
       <p className="hint small">
-        เรียงจากหน่วยใหญ่สุดไปเล็กสุด เช่น แพ็ค → แถว → ม้วน แล้วระบุว่า 1
-        หน่วยนี้เท่ากับกี่หน่วยถัดไป ระบบจะคำนวณราคาต่อหน่วยฐานให้อัตโนมัติ
+        หน่วยฐาน (ราคาเริ่มต้น) อยู่บนสุดเสมอ กด "+ เพิ่ม Step" เพื่อเพิ่มหน่วยที่ใหญ่กว่าต่อท้ายด้านล่าง เช่น
+        ม้วน (หน่วยฐาน) → แถว → แพ็ค แล้วระบุว่า 1 หน่วยนี้เท่ากับกี่หน่วยด้านบน (หน่วยย่อยกว่า) ระบบจะคำนวณราคาต่อหน่วยฐานให้อัตโนมัติ
       </p>
     </div>
   )

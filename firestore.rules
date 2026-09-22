@@ -76,6 +76,11 @@ service cloud.firestore {
       allow write: if isEditor();
     }
 
+    match /settings/{settingId} {
+      allow read: if hasSession();
+      allow write: if isEditor();
+    }
+
     // สำเนาสินค้าที่เปิดแชร์ให้ลูกค้าดูผ่านลิงก์สาธารณะ (ไม่ต้องใส่ PIN)
     // เขียนได้เฉพาะ editor/admin (แอปจะ sync ให้อัตโนมัติตอนบันทึกสินค้าที่ติ๊ก "แชร์ให้ลูกค้าดู")
     match /public_products/{productId} {
@@ -84,26 +89,27 @@ service cloud.firestore {
     }
 
     // ยอดขายที่บันทึกจากหน้าคิดเงิน — อ่าน/สร้างได้เฉพาะ editor/admin (ข้อมูลรายได้ถือเป็นความลับทางธุรกิจ)
-    // แก้ไข/ลบไม่ได้เลยแม้แต่แอดมิน เพื่อกันข้อมูลยอดขายเพี้ยนย้อนหลัง
+    // ยกเลิกได้โดย editor/admin และลบได้หลังยกเลิกแล้วเท่านั้น
     match /sales/{saleId} {
       allow read, create: if isEditor();
       allow update: if isEditor()
         && request.resource.data.status == 'cancelled'
         && resource.data.status != 'cancelled';
-      allow delete: if false;
+      allow delete: if isEditor() && resource.data.status == 'cancelled';
     }
 
     match /orders/{orderId} {
       allow read: if hasSession();
       allow create: if isEditor();
       allow update: if isEditor();
-      allow delete: if isAdmin();
+      allow delete: if isEditor() && resource.data.status == 'cancelled';
     }
 
     match /goods_receipts/{receiptId} {
       allow read: if hasSession();
       allow create: if isEditor();
-      allow update, delete: if isAdmin();
+      allow update: if isAdmin();
+      allow delete: if isEditor() && resource.data.status == 'cancelled';
     }
 
     match /stock_movements/{movementId} {

@@ -9,8 +9,12 @@ export default function PriceLadder({ levels }) {
   return (
     <div className="ladder">
       {levels.map((lvl, i) => {
-        const perBase = pricePerBaseUnit(lvl, levels)
         const isBase = i === levels.length - 1
+        const bundleMultiplier = Number(lvl.qtyToNext)
+        const bundleTotal = Number.isFinite(bundleMultiplier) && bundleMultiplier > 0
+          ? Number(lvl.price) * bundleMultiplier
+          : null
+
         return (
           <div className="ladder-step" key={lvl.id} style={{ '--step': i }}>
             <div className="ladder-step-row">
@@ -24,9 +28,9 @@ export default function PriceLadder({ levels }) {
                 </span>
               )}
               {isBase && <span>หน่วยฐาน</span>}
-              {perBase !== null && !isBase && (
+              {!isBase && bundleTotal !== null && (
                 <span className="ladder-sub">
-                  (≈ ฿{formatBaht(perBase)} / {levels[levels.length - 1].unitName || 'หน่วยฐาน'})
+                  (= ฿{formatBaht(bundleTotal)} / {lvl.unitName || 'หน่วย'})
                 </span>
               )}
             </div>

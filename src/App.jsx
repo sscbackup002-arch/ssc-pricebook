@@ -1,23 +1,22 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { db } from './firebase'
 import { useAuth } from './context/AuthContext'
 import PinLogin from './components/PinLogin'
 import NavBar from './components/NavBar'
 import ProductList from './components/ProductList'
-import SettingsPage from './components/SettingsPage'
-import StaffManager from './components/StaffManager'
-import PosPage from './components/PosPage'
-import PublicPriceList from './components/PublicPriceList'
-import ActivityLogPage from './components/ActivityLogPage'
-import OrderDocumentsPage from './components/OrderDocumentsPage'
+import { addProductToCart } from './utils/cart'
 
-const TODAY = new Date().toLocaleDateString('th-TH', {
-  weekday: 'long',
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric'
-})
+const SettingsPage = lazy(() => import('./components/SettingsPage'))
+const PosPage = lazy(() => import('./components/PosPage'))
+const PublicPriceList = lazy(() => import('./components/PublicPriceList'))
+const OrderDocumentsPage = lazy(() => import('./components/OrderDocumentsPage'))
+const StaffManager = lazy(() => import('./components/StaffManager'))
+const ActivityLogPage = lazy(() => import('./components/ActivityLogPage'))
+
+const today = new Date()
+const WEEKDAY = today.toLocaleDateString('th-TH', { weekday: 'long' })
+const DATE = today.toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric' })
 
 const ROLE_LABEL = { admin: 'แอดมิน', editor: 'คนปรับราคา', guest: 'ดูอย่างเดียว (Guest)' }
 
@@ -29,8 +28,30 @@ export default function App() {
   const [tab, setTab] = useState('products')
   const [units, setUnits] = useState([])
   const [categories, setCategories] = useState([])
+  const [products, setProducts] = useState([])
   const [addSignal, setAddSignal] = useState(0)
   const [dataError, setDataError] = useState('')
+  const [showActivityLog, setShowActivityLog] = useState(false)
+  const [cart, setCart] = useState(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem('pricebook-cart') || '[]')
+      return Array.isArray(stored) ? stored : []
+    } catch { return [] }
+  })
+  const [cartCreatedAt, setCartCreatedAt] = useState(() => localStorage.getItem('pricebook-cart-created-at'))
+
+  useEffect(() => {
+    localStorage.setItem('pricebook-cart', JSON.stringify(cart))
+    if (cartCreatedAt) localStorage.setItem('pricebook-cart-created-at', cartCreatedAt)
+    else localStorage.removeItem('pricebook-cart-created-at')
+  }, [cart, cartCreatedAt])
+
+  const addToCart = (product, tier, qty = 1) => {
+    const result = addProductToCart(cart, product, tier, qty)
+    if (cart.length === 0 && result.cart.length > 0) setCartCreatedAt(new Date().toISOString())
+    setCart(result.cart)
+    if (result.error) setDataError(result.error)
+  }
 
   useEffect(() => {
     if (!profile) return
@@ -61,15 +82,25 @@ export default function App() {
         updateDataError()
       }
     )
+    const unsubProducts = onSnapshot(
+      query(collection(db, 'products'), orderBy('name')),
+      (snap) => {
+        setProducts(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      },
+      (error) => {
+        setDataError((prev) => prev || `โหลดสินค้าไม่สำเร็จ: ${error.message}`)
+      }
+    )
     return () => {
       unsubUnits()
       unsubCats()
+      unsubProducts()
     }
   }, [profile])
 
   // ลิงก์แชร์ราคาสาธารณะ — ไม่ต้องล็อกอินด้วย PIN เลย ข้ามทุกด่านตรวจสอบไปเลย
   if (isPublicView) {
-    return <PublicPriceList />
+    return <Suspense fallback={<div className="splash"><span className="brand-mark">฿</span></div>}><PublicPriceList /></Suspense>
   }
 
   if (user === undefined || profile === undefined || user === null) {
@@ -90,10 +121,9 @@ export default function App() {
 
   const navItems = [
     { id: 'products', label: 'สินค้า', icon: '🏷️' },
-    { id: 'pos', label: 'คิดเงิน', icon: '🧮' },
+    { id: 'pos', label: 'ตะกร้า', icon: '🛒', badge: cart.reduce((sum, item) => sum + item.qty, 0) },
     { id: 'documents', label: 'เอกสาร', icon: '📄' },
     { id: 'settings', label: 'ตั้งค่า', icon: '📐' },
-    ...(isAdmin ? [{ id: 'staff', label: 'พนักงาน', icon: '🧑‍💼' }] : []),
     { id: 'account', label: 'บัญชี', icon: '👤' }
   ]
 
@@ -104,40 +134,32 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <NavBar tab={tab} setTab={setTab} onAdd={handleAdd} items={navItems} showAdd={canEdit} />
+      <NavBar tab={tab} setTab={setTab} onAdd={handleAdd} items={navItems} showAdd={false} />
 
       <div className={`app-content ${tab === 'products' ? 'wide' : ''}`}>
         <header className="app-header">
           <div className="brand">
             <span className="brand-mark">฿</span>
             <div>
-              <h1>ราคาสินค้า</h1>
-              <p className="subtitle">บันทึกราคาและหน่วยสินค้าประจำร้าน</p>
+              <h1>สีสกุลไชย</h1>
             </div>
           </div>
-          <span className="today">{TODAY}</span>
+          <div className="header-meta">
+            <strong>{profile?.name || 'ผู้ใช้งาน'}</strong>
+            <span>{WEEKDAY} {DATE}</span>
+          </div>
         </header>
 
         <main className="app-main">
           {dataError && <p className="error-text">{dataError}</p>}
-          {tab === 'products' && (
-            <ProductList savedUnits={units} savedCategories={categories} addSignal={addSignal} />
-          )}
-          {tab === 'pos' && <PosPage />}
-          {tab === 'documents' && <OrderDocumentsPage />}
-          {tab === 'settings' && <SettingsPage units={units} categories={categories} />}
-          {tab === 'staff' && isAdmin && (
-            <div className="stack">
-              <StaffManager />
-              <div className="page">
-                <div className="page-head">
-                  <h2>ประวัติกิจกรรม</h2>
-                </div>
-                <ActivityLogPage />
-              </div>
-            </div>
-          )}
-          {tab === 'account' && (
+          <Suspense fallback={<p className="muted">กำลังโหลดหน้า...</p>}>
+            {tab === 'products' && (
+              <ProductList savedUnits={units} savedCategories={categories} addSignal={addSignal} onAddToCart={addToCart} />
+            )}
+            {tab === 'pos' && <PosPage cart={cart} onCartChange={setCart} cartCreatedAt={cartCreatedAt} onCartCreatedAt={setCartCreatedAt} />}
+            {tab === 'documents' && <OrderDocumentsPage />}
+            {tab === 'settings' && <SettingsPage units={units} categories={categories} products={products} onProductsChange={setProducts} />}
+            {tab === 'account' && (
             <div className="page">
               <div className="page-head">
                 <h2>บัญชีผู้ใช้</h2>
@@ -149,7 +171,31 @@ export default function App() {
               <button className="btn btn-danger" onClick={logout}>
                 ออกจากระบบ
               </button>
+              {isAdmin && <div className="account-admin-tools">
+                <div className="settings-section-heading">
+                  <h3>🧑‍💼 จัดการพนักงาน</h3>
+                  <p>จัดการ PIN สิทธิ์การใช้งาน และตรวจสอบประวัติการทำงาน</p>
+                </div>
+                <StaffManager />
+                <div className="settings-activity-section">
+                  <button type="button" className="btn btn-primary" onClick={() => setShowActivityLog(true)}>
+                    ประวัติกิจกรรม
+                  </button>
+                </div>
+              </div>}
             </div>
+            )}
+          </Suspense>
+          {showActivityLog && isAdmin && (
+            <Suspense fallback={(
+              <div className="modal-backdrop">
+                <div className="modal-card">
+                  <p className="muted small">กำลังโหลดประวัติกิจกรรม...</p>
+                </div>
+              </div>
+            )}>
+              <ActivityLogPage onClose={() => setShowActivityLog(false)} />
+            </Suspense>
           )}
         </main>
       </div>

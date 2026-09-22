@@ -22,7 +22,6 @@ import CategoryFilter from './CategoryFilter'
 import { useAuth } from '../context/AuthContext'
 import { logActivity } from '../utils/activityLog'
 import { collectNewCategoryEntries, collectNewNames, uniqueByName, unitsOf } from '../utils/productTaxonomy'
-import { handleCleanDuplicateProducts } from '../utils/cleanProducts'
 
 const PUBLIC_FIELDS = [
   'name',
@@ -37,6 +36,8 @@ const PUBLIC_FIELDS = [
   'number',
   'size'
 ]
+const MAX_BULK_SELECTION = 1000
+const BULK_BATCH_SIZE = 400
 
 async function syncPublicMirror(id, data) {
   if (data.shareEnabled) {
@@ -49,7 +50,7 @@ async function syncPublicMirror(id, data) {
   }
 }
 
-export default function ProductList({ savedUnits, savedCategories, addSignal }) {
+export default function ProductList({ savedUnits, savedCategories, addSignal, onAddToCart }) {
   const { profile } = useAuth()
   const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
   const [products, setProducts] = useState([])
@@ -68,6 +69,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
   const [bulkMainCategory, setBulkMainCategory] = useState('')
   const [bulkSubCategory, setBulkSubCategory] = useState('')
   const [bulkBusy, setBulkBusy] = useState(false)
+  const [deleteMessage, setDeleteMessage] = useState('')
 
   const mainCategories = useMemo(
     () => uniqueByName((savedCategories || []).filter((category) => !category.parentCategory)),
@@ -152,13 +154,17 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
     setPage(1)
   }, [filtered])
 
-  const totalItems = filtered.length
+  const visibleProducts = useMemo(
+    () => selectionMode ? filtered.filter((product) => !product.category?.trim() && !product.subCategory?.trim()) : filtered,
+    [filtered, selectionMode]
+  )
+  const totalItems = visibleProducts.length
   const totalPages = Math.max(1, Math.ceil(totalItems / perPage))
 
   const paginated = useMemo(() => {
     const start = (page - 1) * perPage
-    return filtered.slice(start, start + perPage)
-  }, [filtered, page, perPage])
+    return visibleProducts.slice(start, start + perPage)
+  }, [visibleProducts, page, perPage])
 
   // หน่วย/หมวดหมู่ใหม่ที่พิมพ์เข้ามาตอนเพิ่ม/แก้ไขสินค้าด้วยมือ (ไม่ได้เลือกจากรายการเดิม)
   // จะถูกเพิ่มเข้าคลังหน่วย/หมวดหมู่ให้อัตโนมัติ เหมือนตอนนำเข้าไฟล์ Excel/CSV
@@ -207,6 +213,9 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
 
   const handleDelete = async (product) => {
     if (confirm(`ย้ายสินค้า "${product.name}" ไปถังขยะ (กู้คืนได้ภายใน 30 วัน) ใช่หรือไม่?`)) {
+      setDeleteMessage('กำลังย้ายสินค้าไปถังขยะ...')
+      setProducts((current) => current.filter((item) => item.id !== product.id))
+      try {
       await updateDoc(doc(db, 'products', product.id), {
         deletedAt: serverTimestamp(),
         deletedBy: { name: profile?.name || '', role: profile?.role || '' },
@@ -214,6 +223,12 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
       })
       await deleteDoc(doc(db, 'public_products', product.id)).catch(() => {})
       await logActivity({ action: 'delete', entityType: 'product', entityName: product.name, profile })
+      setDeleteMessage(`ย้าย "${product.name}" ไปถังขยะแล้ว`)
+      } catch (error) {
+        setProducts((current) => [...current, product].sort((left, right) => (left.name || '').localeCompare(right.name || '', 'th')))
+        setDeleteMessage(`ย้ายไปถังขยะไม่สำเร็จ: ${error.code === 'permission-denied' ? 'ไม่มีสิทธิ์ หรือ Firestore rules ยังไม่อัปเดต' : error.message}`)
+      } finally {
+      }
     }
   }
 
@@ -264,11 +279,14 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
       const selectedSubCategory = savedCategories?.find((category) => category.id === bulkSubCategory)
       const category = bulkMainCategory
       const subCategory = selectedSubCategory?.name || ''
-      const batch = writeBatch(db)
-      selectedIds.forEach((id) => {
-        batch.update(doc(db, 'products', id), { category, subCategory, updatedAt: serverTimestamp() })
-      })
-      await batch.commit()
+      const selected = [...selectedIds]
+      for (let index = 0; index < selected.length; index += BULK_BATCH_SIZE) {
+        const batch = writeBatch(db)
+        selected.slice(index, index + BULK_BATCH_SIZE).forEach((id) => {
+          batch.update(doc(db, 'products', id), { category, subCategory, updatedAt: serverTimestamp() })
+        })
+        await batch.commit()
+      }
       await logActivity({
         action: 'bulk_category',
         entityType: 'product',
@@ -281,6 +299,26 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
       // เงียบไว้ก่อน ปุ่มจะกลับมากดใหม่ได้
     }
     setBulkBusy(false)
+  }
+
+  const moveSelectedToTrash = async () => {
+    if (!selectedIds.size || !window.confirm(`ย้ายสินค้าที่เลือก ${selectedIds.size} รายการไปถังขยะหรือไม่?`)) return
+    setBulkBusy(true)
+    try {
+      const selected = [...selectedIds]
+      for (let index = 0; index < selected.length; index += BULK_BATCH_SIZE) {
+        const batch = writeBatch(db)
+        selected.slice(index, index + BULK_BATCH_SIZE).forEach((id) => batch.update(doc(db, 'products', id), { deletedAt: serverTimestamp(), deletedBy: { name: profile?.name || '', role: profile?.role || '' }, updatedAt: serverTimestamp() }))
+        await batch.commit()
+      }
+      setProducts((current) => current.filter((product) => !selectedIds.has(product.id)))
+      exitSelectionMode()
+      setDeleteMessage(`ย้ายสินค้า ${selected.length} รายการไปถังขยะแล้ว`)
+    } catch (error) {
+      setDeleteMessage(`ย้ายสินค้าที่เลือกไม่สำเร็จ: ${error.message}`)
+    } finally {
+      setBulkBusy(false)
+    }
   }
 
   if (editing !== null && canEdit) {
@@ -304,31 +342,30 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
     <div className="page">
       <div className="page-head">
         <h2>สินค้าทั้งหมด</h2>
-        <div className="form-actions" style={{ margin: 0 }}>
-          {canEdit && (
-            <button className="btn btn-ghost" onClick={() => (selectionMode ? exitSelectionMode() : setSelectionMode(true))}>
-              {selectionMode ? 'ยกเลิกเลือก' : 'เลือกหลายรายการ'}
-            </button>
-          )}
-          {canEdit && (
-            <button
-              onClick={handleCleanDuplicateProducts}
-              className="px-4 py-2 bg-amber-500 text-white rounded-xl hover:bg-amber-600 transition-colors"
-            >
-              🧹 เคลียร์สินค้าชื่อซ้ำในระบบ
-            </button>
-          )}
-          {canEdit && !selectionMode && (
-            <button className="btn btn-primary" onClick={() => setEditing({})}>
-              + เพิ่มสินค้า
-            </button>
-          )}
-        </div>
+        {canEdit && <button className="btn btn-ghost product-category-header-btn" onClick={() => (selectionMode ? exitSelectionMode() : setSelectionMode(true))}>
+          {selectionMode ? 'ยกเลิกจัดการหมวดหมู่' : 'จัดการหมวดหมู่'}
+        </button>}
       </div>
 
       {selectionMode && (
         <div className="selection-bar">
-          <span className="count">เลือกแล้ว {selectedIds.size} รายการ</span>
+          <span className="count">เลือกแล้ว {selectedIds.size} / {MAX_BULK_SELECTION} รายการ · เหลือสินค้ายังไม่จัดหมวด {visibleProducts.length} รายการ</span>
+          <button className="btn btn-ghost" type="button" onClick={() => {
+            const pageIds = paginated.map((product) => product.id)
+            setSelectedIds((current) => {
+              const next = new Set(current)
+              const pageIsSelected = pageIds.every((id) => next.has(id))
+              if (pageIsSelected) {
+                pageIds.forEach((id) => next.delete(id))
+                return next
+              }
+              const available = MAX_BULK_SELECTION - next.size
+              pageIds.filter((id) => !next.has(id)).slice(0, available).forEach((id) => next.add(id))
+              return next
+            })
+          }}>
+            {paginated.length > 0 && paginated.every((product) => selectedIds.has(product.id)) ? 'ยกเลิกการเลือกหน้านี้' : 'เลือกทั้งหมดในหน้านี้'}
+          </button>
           <select
             value={bulkMainCategory}
             onChange={(e) => {
@@ -366,15 +403,19 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
           >
             {bulkBusy ? 'กำลังบันทึก...' : 'กำหนดหมวดหมู่'}
           </button>
+          <button type="button" className="btn btn-danger" onClick={moveSelectedToTrash} disabled={selectedIds.size === 0 || bulkBusy}>ลบรายการที่เลือก</button>
         </div>
       )}
 
-      <input
-        className="search-input"
-        placeholder="ค้นหาสินค้า, รหัสสินค้า หรือ หมวดหมู่..."
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
+      <div className="product-search-row">
+        <input
+          className="search-input"
+          placeholder="ค้นหาสินค้า, รหัสสินค้า หรือ หมวดหมู่..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {canEdit && !selectionMode && <button className="btn product-add-btn" type="button" onClick={() => setEditing({})} aria-label="เพิ่มสินค้า" title="เพิ่มสินค้า">+</button>}
+      </div>
 
       <div className="filter-row">
         <CategoryFilter
@@ -424,6 +465,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
       )}
 
       {loading && <p className="muted">กำลังโหลด...</p>}
+      {deleteMessage && <p className="muted small">{deleteMessage}</p>}
       {!loading && filtered.length === 0 && (
         <div className="empty-state">
           <p>ยังไม่มีสินค้า{search ? 'ที่ตรงกับการค้นหา' : 'ในระบบ'}</p>
@@ -450,6 +492,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
               onDelete={handleDelete}
               onDuplicate={handleDuplicate}
               onStockChange={handleStockChange}
+              onAddToCart={onAddToCart}
               selectable={selectionMode}
               selected={selectedIds.has(p.id)}
               onToggleSelect={() => toggleSelect(p.id)}
@@ -466,6 +509,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal }) 
           onDelete={handleDelete}
           onDuplicate={handleDuplicate}
           onStockChange={handleStockChange}
+          onAddToCart={onAddToCart}
         />
       )}
     </div>

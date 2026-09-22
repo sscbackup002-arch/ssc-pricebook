@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   limit,
   onSnapshot,
@@ -14,8 +15,9 @@ import {
 import { db } from '../firebase'
 import { formatBaht } from '../utils/format'
 import { useAuth } from '../context/AuthContext'
-import { toPng } from 'html-to-image'
 import { jsPDF } from 'jspdf'
+import DocumentTemplate from './DocumentTemplate'
+import { canvasToBlob, captureA4Document, fitCanvasOnA4 } from '../utils/documentExport'
 
 // คืนระดับราคาทั้งหมดของสินค้า (รวมทุกเบอร์/ไซซ์) เพื่อให้เลือกระดับราคาได้หลังเพิ่มเข้าบิลแล้วด้วย
 // สินค้าที่ยังไม่เคยตั้งหน่วย/ราคาไว้เลย จะได้หน่วยกลาง "หน่วย" ราคา 0 แทน เพื่อไม่ให้สั่งซื้อ/รับเข้าสต็อกไม่ได้
@@ -58,26 +60,55 @@ function formatDocumentDate(value) {
 
 export default function OrderDocumentsPage() {
   const { profile } = useAuth()
+  const isAdmin = profile?.role === 'admin'
   const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
   const [products, setProducts] = useState([])
   const [orders, setOrders] = useState([])
   const [receipts, setReceipts] = useState([])
   const [sales, setSales] = useState([])
-  const [mode, setMode] = useState('order')
+  const [mode, setMode] = useState(() => localStorage.getItem('pricebook-document-mode') || 'order')
+  const [documentKind, setDocumentKind] = useState(() => localStorage.getItem('pricebook-document-kind') || 'quote')
   const [search, setSearch] = useState('')
-  const [partyName, setPartyName] = useState('')
-  const [partyPhone, setPartyPhone] = useState('')
-  const [note, setNote] = useState('')
-  const [issuedAt, setIssuedAt] = useState(dateTimeInputValue())
+  const [partyName, setPartyName] = useState(() => localStorage.getItem('pricebook-document-party-name') || '')
+  const [partyPhone, setPartyPhone] = useState(() => localStorage.getItem('pricebook-document-party-phone') || '')
+  const [note, setNote] = useState(() => localStorage.getItem('pricebook-document-note') || '')
+  const [issuedAt, setIssuedAt] = useState(() => localStorage.getItem('pricebook-document-issued-at') || dateTimeInputValue())
   const [documentNumber, setDocumentNumber] = useState('')
-  const [items, setItems] = useState([])
+  const [items, setItems] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('pricebook-document-items') || '[]') } catch { return [] }
+  })
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [loadError, setLoadError] = useState('')
   const [editingOrderId, setEditingOrderId] = useState(null)
   const [previewOrder, setPreviewOrder] = useState(null)
+  const [editingCollection, setEditingCollection] = useState('orders')
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyType, setHistoryType] = useState('all')
+  const [historyDate, setHistoryDate] = useState('')
+  const [historyUser, setHistoryUser] = useState('')
+  const [previewZoom, setPreviewZoom] = useState(100)
   const searchRef = useRef(null)
   const documentRef = useRef(null)
+  const previewPages = useMemo(() => {
+    if (!previewOrder || !Array.isArray(previewOrder.items) || previewOrder.items.length === 0) return [{ ...previewOrder, items: previewOrder?.items || [] }]
+    const pageSize = 10
+    const totalPages = Math.max(1, Math.ceil(previewOrder.items.length / pageSize))
+    return Array.from({ length: totalPages }, (_, index) => ({
+      ...previewOrder,
+      items: previewOrder.items.slice(index * pageSize, (index + 1) * pageSize)
+    }))
+  }, [previewOrder])
+
+  useEffect(() => {
+    localStorage.setItem('pricebook-document-items', JSON.stringify(items))
+    localStorage.setItem('pricebook-document-mode', mode)
+    localStorage.setItem('pricebook-document-kind', documentKind)
+    localStorage.setItem('pricebook-document-issued-at', issuedAt)
+    localStorage.setItem('pricebook-document-party-name', partyName)
+    localStorage.setItem('pricebook-document-party-phone', partyPhone)
+    localStorage.setItem('pricebook-document-note', note)
+  }, [partyName, partyPhone, note])
 
   useEffect(() => {
     const handleOutsideClick = (event) => {
@@ -140,7 +171,17 @@ export default function OrderDocumentsPage() {
     const bTime = b.createdAt?.toMillis?.() || new Date(b.issuedAt || 0).getTime()
     return bTime - aTime
   }), [orders, receipts])
-  const canManageDocument = (document) => canEdit && (document.sourceCollection !== 'goods_receipts' || profile?.role === 'admin')
+  const canManageDocument = (document) => isAdmin || (canEdit && document.sourceCollection !== 'goods_receipts')
+  const canDeleteDocument = (document) => isAdmin || (canEdit && document.status === 'cancelled' && document.sourceCollection !== 'goods_receipts')
+  const historyEntries = useMemo(() => [...documents, ...sales.map((sale) => ({ ...sale, sourceCollection: 'sales' }))].filter((entry) => {
+    const keyword = historySearch.trim().toLowerCase()
+    const type = entry.type === 'sale' ? 'sale' : entry.type === 'goods_receipt' ? 'goods_receipt' : 'order'
+    const date = entry.createdAt?.toDate ? entry.createdAt.toDate() : new Date(entry.issuedAt || entry.createdAt || 0)
+    const dateValue = Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10)
+    const owner = entry.createdByName || entry.soldByName || ''
+    return (!keyword || [entry.number, entry.partyName, entry.customerName, owner].some((value) => String(value || '').toLowerCase().includes(keyword))) && (historyType === 'all' || type === historyType) && (!historyDate || dateValue === historyDate) && (!historyUser || owner === historyUser)
+  }), [documents, sales, historyDate, historySearch, historyType, historyUser])
+  const historyUsers = useMemo(() => [...new Set(historyEntries.map((entry) => entry.createdByName || entry.soldByName).filter(Boolean))], [historyEntries])
 
   const results = useMemo(() => {
     const keyword = search.trim().toLowerCase()
@@ -156,9 +197,7 @@ export default function OrderDocumentsPage() {
       return
     }
     setItems((current) => {
-      const itemKey = `${product.id}-${tier.variantLabel || ''}-${tier.unitName}`
-      const existing = current.find((item) => item.key === itemKey)
-      if (existing) return current.map((item) => item.key === itemKey ? { ...item, qty: item.qty + 1 } : item)
+      const itemKey = `${product.id}-${tier.variantLabel || ''}-${tier.unitName}-${Date.now()}-${current.length}`
       return [
         ...current,
         {
@@ -206,11 +245,18 @@ export default function OrderDocumentsPage() {
     setNote('')
     setIssuedAt(dateTimeInputValue())
     setDocumentNumber('')
+    localStorage.removeItem('pricebook-document-items')
+    localStorage.removeItem('pricebook-document-mode')
+    localStorage.removeItem('pricebook-document-issued-at')
+    localStorage.removeItem('pricebook-document-party-name')
+    localStorage.removeItem('pricebook-document-party-phone')
+    localStorage.removeItem('pricebook-document-note')
     if (!keepMessage) setMessage('')
   }
 
   const editOrder = (order) => {
     setEditingOrderId(order.id)
+    setEditingCollection(order.sourceCollection || 'orders')
     setMode(order.type === 'goods_receipt' || order.type === 'receiving' ? 'receiving' : 'order')
     setPartyName(order.partyName || '')
     setPartyPhone(order.partyPhone || '')
@@ -226,7 +272,7 @@ export default function OrderDocumentsPage() {
     if (!editingOrderId || !items.length || !canEdit) return
     setBusy(true)
     try {
-      await updateDoc(doc(db, editingOrderId ? (orders.find((order) => order.id === editingOrderId)?.sourceCollection || 'orders') : 'orders', editingOrderId), {
+      await updateDoc(doc(db, editingCollection, editingOrderId), {
         partyName: partyName.trim(),
         partyPhone: partyPhone.trim(),
         note: note.trim(),
@@ -250,7 +296,8 @@ export default function OrderDocumentsPage() {
     if (!window.confirm(`ยกเลิกเอกสาร ${order.number || order.id} หรือไม่?`)) return
     setBusy(true)
     try {
-      await updateDoc(doc(db, 'orders', order.id), {
+      const collectionName = order.sourceCollection || 'orders'
+      await updateDoc(doc(db, collectionName, order.id), {
         status: 'cancelled',
         cancelledAt: serverTimestamp(),
         cancelledByName: profile?.name || ''
@@ -267,20 +314,65 @@ export default function OrderDocumentsPage() {
     if (!documentRef.current || !previewOrder) return
     setBusy(true)
     try {
-      const dataUrl = await toPng(documentRef.current, { pixelRatio: 2, backgroundColor: '#ffffff', skipFonts: true })
       const filename = previewOrder.number || 'document'
+      const papers = Array.from(documentRef.current.querySelectorAll('.document-template'))
+      if (!papers.length) throw new Error('ไม่พบกระดาษเอกสาร')
+
       if (format === 'image') {
-        const link = document.createElement('a')
-        link.href = dataUrl
-        link.download = `${filename}.png`
-        link.click()
-      } else {
-        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
-        const width = 180
-        const height = (documentRef.current.offsetHeight * width) / documentRef.current.offsetWidth
-        pdf.addImage(dataUrl, 'PNG', 15, 15, width, height)
-        pdf.save(`${filename}.pdf`)
+        if (papers.length > 1 && !/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)) {
+          const zip = new (await import('jszip')).default()
+          for (const [index, paper] of papers.entries()) {
+            const canvas = await captureA4Document(paper)
+            const blob = await canvasToBlob(canvas)
+            zip.file(`${filename}-page-${index + 1}.png`, blob)
+          }
+          const zipBlob = await zip.generateAsync({ type: 'blob' })
+          const objectUrl = URL.createObjectURL(zipBlob)
+          const link = document.createElement('a')
+          link.href = objectUrl
+          link.download = `${filename}.zip`
+          link.rel = 'noopener'
+          document.body.appendChild(link)
+          link.click()
+          link.remove()
+          window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+          return
+        }
+
+        for (const [index, paper] of papers.entries()) {
+          const canvas = await captureA4Document(paper)
+          const blob = await canvasToBlob(canvas)
+          const objectUrl = URL.createObjectURL(blob)
+          const link = document.createElement('a')
+          link.href = objectUrl
+          link.download = `${filename}${papers.length > 1 ? `-${index + 1}` : ''}.png`
+          link.rel = 'noopener'
+          document.body.appendChild(link)
+          link.click()
+          link.remove()
+          window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+        }
+        return
       }
+
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+      for (const [index, paper] of papers.entries()) {
+        const canvas = await captureA4Document(paper)
+        const dataUrl = canvas.toDataURL('image/png')
+        const { x, y, width, height } = fitCanvasOnA4(canvas)
+        if (index > 0) pdf.addPage()
+        pdf.addImage(dataUrl, 'PNG', x, y, width, height, undefined, 'FAST')
+      }
+      const pdfBlob = pdf.output('blob')
+      const objectUrl = URL.createObjectURL(pdfBlob)
+      const link = document.createElement('a')
+      link.href = objectUrl
+      link.download = `${filename}.pdf`
+      link.rel = 'noopener'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
     } catch (error) {
       setMessage(`ส่งออกเอกสารไม่สำเร็จ: ${error.message}`)
     } finally {
@@ -298,7 +390,7 @@ export default function OrderDocumentsPage() {
         setDocumentNumber(number)
         tx.set(ref, {
           number,
-          type: mode,
+          type: mode === 'receiving' ? 'receiving' : documentKind === 'receipt' ? 'receipt' : 'quote',
           status: 'draft',
           partyName: partyName.trim(),
           partyPhone: partyPhone.trim(),
@@ -382,6 +474,20 @@ export default function OrderDocumentsPage() {
     }
   }
 
+  const deleteHistoricalDocument = async (entry) => {
+    if (!canEdit || (!isAdmin && entry.status !== 'cancelled')) return
+    if (!window.confirm(`ลบบิล ${entry.number || entry.id} ถาวรหรือไม่?`)) return
+    setBusy(true)
+    try {
+      await deleteDoc(doc(db, entry.sourceCollection || 'orders', entry.id))
+      setMessage('ลบบิลแล้ว')
+    } catch (error) {
+      setMessage(`ลบบิลไม่สำเร็จ: ${error.message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="page">
       <div className="page-head">
@@ -393,6 +499,19 @@ export default function OrderDocumentsPage() {
         <button className={`btn ${mode === 'receiving' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setMode('receiving')}>ใบรับสินค้า</button>
         <button className={`btn ${mode === 'history' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setMode('history')}>ประวัติ / ยกเลิก</button>
       </div>
+
+      {mode !== 'history' && (
+        <div className="field-row">
+          <label className="field checkbox-field">
+            <input type="radio" name="document-kind" checked={documentKind === 'quote'} onChange={() => setDocumentKind('quote')} />
+            <span>ใบเสนอราคา</span>
+          </label>
+          <label className="field checkbox-field">
+            <input type="radio" name="document-kind" checked={documentKind === 'receipt'} onChange={() => setDocumentKind('receipt')} />
+            <span>ใบเสร็จรับเงิน</span>
+          </label>
+        </div>
+      )}
 
       {mode !== 'history' ? (
         <div className="form-card stack">
@@ -432,41 +551,52 @@ export default function OrderDocumentsPage() {
             )}
             </div>
           </div>
-          {items.map((item) => (
-            <div className="pos-cart-row" key={item.key}>
-              <div className="pos-cart-info">
-                <strong>{item.productName || item.name}</strong>
-                {item.tiers?.length > 1 ? (
-                  <select className="doc-tier-select" value={item.tierKey} onChange={(event) => changeItemTier(item.key, event.target.value)}>
-                    {item.tiers.map((tier) => (
-                      <option key={tier.key} value={tier.key}>
-                        {tier.variantLabel ? `${tier.variantLabel} · ` : ''}{tier.unitName} · ฿{formatBaht(tier.price)}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="muted small">{item.unitName} · ฿{formatBaht(item.price)}</span>
-                )}
+          {items.map((item) => {
+            const unitPrice = Number(item.unitPrice ?? item.price) || 0
+            return (
+              <div className="pos-cart-row" key={item.key}>
+                <div className="pos-cart-info">
+                  <strong>{item.productName || item.name}</strong>
+                  <span className="muted small">{item.unitName} · ฿{formatBaht(unitPrice)}</span>
+                </div>
+                <input className="small-number-input" type="number" min="1" value={item.qty} onChange={(event) => setItems((current) => current.map((entry) => entry.key === item.key ? { ...entry, qty: Math.max(1, Number(event.target.value) || 1) } : entry))} />
+                <strong>฿{formatBaht(unitPrice * item.qty)}</strong>
+                <button className="icon-btn danger" type="button" onClick={() => setItems((current) => current.filter((entry) => entry.key !== item.key))}>✕</button>
               </div>
-              <input className="small-number-input" type="number" min="1" value={item.qty} onChange={(event) => setItems((current) => current.map((entry) => entry.key === item.key ? { ...entry, qty: Math.max(1, Number(event.target.value) || 1) } : entry))} />
-              <strong>฿{formatBaht(item.price * item.qty)}</strong>
-              <button className="icon-btn danger" type="button" onClick={() => setItems((current) => current.filter((entry) => entry.key !== item.key))}>✕</button>
-            </div>
-          ))}
+            )
+          })}
           <input className="search-input" placeholder="หมายเหตุ" value={note} onChange={(event) => setNote(event.target.value)} />
           <div className="pos-total-row"><span>รวมทั้งหมด</span><span>฿{formatBaht(total)}</span></div>
           <div className="form-actions"><button className="btn btn-ghost" type="button" onClick={reset}>{editingOrderId ? 'ยกเลิกแก้ไข' : 'ล้าง'}</button><button className="btn btn-primary" type="button" disabled={busy || !items.length || !canEdit} onClick={editingOrderId ? saveEditedOrder : mode === 'order' ? saveOrder : receiveStock}>{busy ? 'กำลังบันทึก...' : editingOrderId ? 'บันทึกการแก้ไข' : mode === 'order' ? 'บันทึกออร์เดอร์' : 'รับสินค้าเข้าสต็อก'}</button></div>
         </div>
       ) : (
         <div className="stack">
-          <h3>บิลขายล่าสุด</h3>
-          {sales.map((sale) => <div className="pos-cart-row" key={sale.id}><div className="pos-cart-info"><strong>{sale.number || sale.id}</strong><span className="muted small">{sale.customerName || 'ไม่ระบุลูกค้า'} · {sale.status || 'completed'}</span></div><strong>฿{formatBaht(sale.total)}</strong>{sale.status !== 'cancelled' && <button className="btn btn-ghost" type="button" onClick={() => cancelSale(sale)} disabled={busy}>ยกเลิก/คืนสต็อก</button>}</div>)}
-          {documents.map((order) => <div className="pos-cart-row" key={`${order.sourceCollection || 'orders'}-${order.id}`}><div className="pos-cart-info"><strong>{order.number || order.id}</strong><span className="muted small">{order.type === 'goods_receipt' ? 'ใบรับสินค้า' : 'ใบสั่งซื้อ'} · {order.partyName || 'ไม่ระบุ'} · {order.status}</span></div><strong>฿{formatBaht(order.total)}</strong><button className="btn btn-ghost" type="button" onClick={() => setPreviewOrder(order)}>ดู / ส่งออก</button>{order.status !== 'cancelled' && canManageDocument(order) && <><button className="btn btn-ghost" type="button" onClick={() => editOrder(order)}>แก้ไข</button><button className="btn btn-ghost" type="button" onClick={() => cancelOrder(order)} disabled={busy}>ยกเลิก</button></>}</div>)}
+          <h3>ประวัติ / ยกเลิกเอกสาร</h3>
+          <input className="search-input" placeholder="ค้นหาเลขบิล, ลูกค้า หรือผู้ใช้งาน" value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} />
+          <div className="history-filter-row"><select className="search-input" value={historyType} onChange={(event) => setHistoryType(event.target.value)}><option value="all">ทุกประเภทเอกสาร</option><option value="sale">บิลขาย</option><option value="order">ใบสั่งซื้อ</option><option value="goods_receipt">ใบรับสินค้า</option></select><input className="search-input" type="date" value={historyDate} onChange={(event) => setHistoryDate(event.target.value)} /><select className="search-input" value={historyUser} onChange={(event) => setHistoryUser(event.target.value)}><option value="">ผู้ใช้งานทั้งหมด</option>{historyUsers.map((user) => <option key={user} value={user}>{user}</option>)}</select></div>
+          {historyEntries.map((entry) => {
+            const canAct = canManageDocument(entry)
+            return (
+              <div className="pos-cart-row" key={`${entry.sourceCollection || 'orders'}-${entry.id}`}>
+                <div className="pos-cart-info">
+                  <strong>{entry.number || entry.id}</strong>
+                  <span className="muted small">{entry.type === 'sale' ? 'บิลขาย' : entry.type === 'goods_receipt' ? 'ใบรับสินค้า' : 'ใบสั่งซื้อ'} · {entry.partyName || entry.customerName || 'ไม่ระบุ'} · {entry.status} · {formatDocumentDate(entry.issuedAt || entry.createdAt)}</span>
+                </div>
+                <strong>฿{formatBaht(entry.total)}</strong>
+                <button className="btn btn-ghost" type="button" onClick={() => setPreviewOrder(entry)}>ดู / ส่งออก</button>
+                {canAct && entry.status !== 'cancelled' && entry.type === 'sale' && <button className="btn btn-ghost" type="button" onClick={() => cancelSale(entry)} disabled={busy}>ยกเลิก/คืนสต็อก</button>}
+                {canAct && entry.status !== 'cancelled' && entry.type !== 'sale' && <><button className="btn btn-ghost" type="button" onClick={() => editOrder(entry)}>แก้ไข</button><button className="btn btn-ghost" type="button" onClick={() => cancelOrder(entry)} disabled={busy}>ยกเลิก</button></>}
+                {canDeleteDocument(entry) && (
+                  <button className="btn btn-danger" type="button" onClick={() => deleteHistoricalDocument(entry)} disabled={busy}>ลบ</button>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
       {message && <p className="muted">{message}</p>}
       {mode !== 'history' && <div className="stack"><h3>เอกสารล่าสุด</h3>{documents.slice(0, 10).map((order) => <div className="calc-line" key={`${order.sourceCollection || 'orders'}-${order.id}`}><span>{order.number} · {order.partyName || 'ไม่ระบุ'}</span><span>{order.status} <button className="icon-btn" type="button" onClick={() => setPreviewOrder(order)} title="ดูเอกสาร">ดู</button></span></div>)}</div>}
-      {previewOrder && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPreviewOrder(null) }}><div className="modal-card document-preview-modal" role="dialog" aria-modal="true"><div className="page-head"><h3>{previewOrder.type === 'goods_receipt' ? 'ใบรับสินค้า' : 'ใบสั่งซื้อ / ออร์เดอร์'}</h3><button className="icon-btn" type="button" onClick={() => setPreviewOrder(null)} aria-label="ปิด">✕</button></div><div ref={documentRef} className="document-preview"><div className="document-header"><strong>{previewOrder.type === 'goods_receipt' ? 'ใบรับสินค้า' : 'ใบสั่งซื้อ / ออร์เดอร์'}</strong><span>{previewOrder.status === 'cancelled' ? 'ยกเลิกแล้ว' : 'ฉบับใช้งาน'}</span></div><div className="document-info-grid"><span>เลขที่เอกสาร<strong>{previewOrder.number || previewOrder.id}</strong></span><span>วันที่ออก<strong>{formatDocumentDate(previewOrder.issuedAt || previewOrder.createdAt)}</strong></span><span>พนักงานผู้จัดทำ<strong>{previewOrder.createdByName || '-'}</strong></span></div><p>{previewOrder.partyName || 'ไม่ระบุ'}{previewOrder.partyPhone ? ` · ${previewOrder.partyPhone}` : ''}</p>{(previewOrder.items || []).map((item, index) => <div className="calc-line" key={`${item.key || item.productId}-${index}`}><span>{item.name} · {item.unitName} x {item.qty}</span><strong>฿{formatBaht(item.price * item.qty)}</strong></div>)}<div className="pos-total-row"><span>รวมทั้งหมด</span><strong>฿{formatBaht(previewOrder.total)}</strong></div>{previewOrder.note && <p className="muted">หมายเหตุ: {previewOrder.note}</p>}</div><div className="form-actions"><button className="btn btn-ghost" type="button" onClick={() => exportDocument('image')} disabled={busy}>บันทึกเป็นภาพ</button><button className="btn btn-primary" type="button" onClick={() => exportDocument('pdf')} disabled={busy}>ดาวน์โหลด PDF</button></div></div></div>}
+      {previewOrder && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPreviewOrder(null) }}><div className="modal-card document-preview-modal" role="dialog" aria-modal="true"><div className="page-head"><h3>ตัวอย่างเอกสาร</h3><button className="icon-btn" type="button" onClick={() => setPreviewOrder(null)} aria-label="ปิด">✕</button></div><div className="preview-controls"><button type="button" className="btn btn-ghost" onClick={() => setPreviewZoom((value) => Math.max(50, value - 10))}>−</button><span>{previewZoom}%</span><button type="button" className="btn btn-ghost" onClick={() => setPreviewZoom((value) => Math.min(200, value + 10))}>+</button><button type="button" className="btn btn-ghost" onClick={() => setPreviewZoom(100)}>A4</button></div><div ref={documentRef} className="document-preview-frame custom-scrollbar"><div className="document-preview-paper document-preview-paper--multi" style={{ transform: `scale(${previewZoom / 100})` }}><>{previewPages.map((page, index) => <DocumentTemplate key={`${page.id || page.number || 'page'}-${index}`} document={page} profile={profile} type={page.type} pageIndex={index} totalPages={previewPages.length} pageItems={page.items} />)}</></div></div><div className="form-actions"><button className="btn btn-ghost" type="button" onClick={() => exportDocument('image')} disabled={busy}>บันทึกเป็นภาพ</button><button className="btn btn-primary" type="button" onClick={() => exportDocument('pdf')} disabled={busy}>ดาวน์โหลด PDF</button></div></div></div>}
     </div>
   )
 }

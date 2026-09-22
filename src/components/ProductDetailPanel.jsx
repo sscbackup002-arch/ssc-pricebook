@@ -1,20 +1,36 @@
-import { useState } from 'react'
-import PriceLadder from './PriceLadder'
+import { useEffect, useMemo, useState } from 'react'
 import PriceHistory from './PriceHistory'
 import BestPriceCalculator from './BestPriceCalculator'
 import CostMargin from './CostMargin'
-import VariantList from './VariantList'
 import ProductGallery from './ProductGallery'
 import { useAuth } from '../context/AuthContext'
+import { sellableTiers } from '../utils/cart'
 
-export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplicate, onStockChange }) {
+export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplicate, onStockChange, onAddToCart }) {
   const { profile } = useAuth()
   const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
   const [showHistory, setShowHistory] = useState(false)
   const [showCalc, setShowCalc] = useState(false)
   const [showCost, setShowCost] = useState(false)
+  const [addQty, setAddQty] = useState(1)
+  const [selectedTierKey, setSelectedTierKey] = useState(null)
+  const tiers = useMemo(() => sellableTiers(product), [product])
+  const selectedTier = tiers.find((tier) => tier.id === selectedTierKey) || tiers[0]
+  const baseUnitName = product?.levels?.at(-1)?.unitName || 'ชิ้น'
 
-  const hasVariants = product.variants?.length > 0
+  useEffect(() => {
+    if (!tiers.length) {
+      setSelectedTierKey(null)
+      return
+    }
+
+    setSelectedTierKey((current) => {
+      if (!current || !tiers.some((tier) => tier.id === current)) {
+        return tiers[0].id
+      }
+      return current
+    })
+  }, [product?.id, product?.name, tiers])
 
   const hasStock = product.stock !== null && product.stock !== undefined
   const lowStock =
@@ -31,7 +47,31 @@ export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplic
     <div className="product-card-body">
       <ProductGallery product={product} />
 
-      {hasVariants ? <VariantList product={product} /> : <PriceLadder levels={product.levels} />}
+      {tiers.length > 1 && (
+        <div className="tier-selector">
+          {tiers.map((tier) => {
+            const isActive = selectedTier?.id === tier.id
+            const qtyLabel = tier.baseUnitsPerUnit > 1
+              ? `${tier.baseUnitsPerUnit} ${baseUnitName}`
+              : `1 ${baseUnitName}`
+            return (
+              <button
+                key={tier.id || `${tier.unitName}-${tier.price}`}
+                type="button"
+                className={`tier-select-btn ${isActive ? 'active' : ''}`}
+                onClick={() => setSelectedTierKey(tier.id || `${tier.unitName}-${tier.price}`)}
+              >
+                <span className="tier-select-main">
+                  <strong>{tier.unitName || 'หน่วย'}</strong>
+                  <span>฿{tier.price}</span>
+                </span>
+                <small>{qtyLabel} / หน่วยที่ใช้</small>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
       {product.note && <p className="note">📝 {product.note}</p>}
 
       {hasStock && (
@@ -53,11 +93,13 @@ export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplic
       )}
 
       <div className="card-tool-buttons">
-        {!hasVariants && (
-          <button type="button" className="btn btn-ghost" onClick={() => setShowCalc((s) => !s)}>
-            {showCalc ? 'ซ่อนตัวคำนวณ' : '🧮 คำนวณราคาคุ้มสุด'}
-          </button>
-        )}
+        {onAddToCart && <>
+          <input className="small-number-input" type="number" min="1" value={addQty} onChange={(event) => setAddQty(Math.max(1, Number(event.target.value) || 1))} aria-label="จำนวนที่เพิ่ม" />
+          <button type="button" className="btn btn-primary" onClick={() => onAddToCart(product, selectedTier, addQty)}>+ เพิ่มลงตะกร้า</button>
+        </>}
+        <button type="button" className="btn btn-ghost" onClick={() => setShowCalc((s) => !s)}>
+          {showCalc ? 'ซ่อนตัวคำนวณ' : '🧮 คำนวณราคาคุ้มสุด'}
+        </button>
         <button type="button" className="btn btn-ghost" onClick={() => setShowHistory((s) => !s)}>
           {showHistory ? 'ซ่อนประวัติราคา' : 'ดูประวัติราคา'}
         </button>
@@ -68,7 +110,7 @@ export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplic
         )}
       </div>
 
-      {showCalc && !hasVariants && <BestPriceCalculator levels={product.levels} />}
+      {showCalc && <BestPriceCalculator levels={product.levels} />}
       {showHistory && <PriceHistory productId={product.id} />}
       {showCost && canEdit && <CostMargin productId={product.id} levels={product.levels} />}
 

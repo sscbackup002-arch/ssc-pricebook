@@ -61,14 +61,31 @@ const findHeaderRowIndex = (rows) => {
 /**
  * Smart Parser หลักรองรับทั้ง CSV และ XLSX
  */
-export const smartParseFile = (file, existingProducts = []) => {
+export const smartParseFile = (file, existingProducts = [], signal) => {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) {
+			reject(new DOMException('Import cancelled', 'AbortError'))
+			return
+		}
+
+		const cancel = () => {
+			if (reader) reader.abort()
+			if (parser) parser.abort()
+			reject(new DOMException('Import cancelled', 'AbortError'))
+		}
+		let reader
+		let parser
+		signal?.addEventListener('abort', cancel, { once: true })
+		const finish = (callback) => (...args) => {
+			signal?.removeEventListener('abort', cancel)
+			callback(...args)
+		}
 		const fileName = file.name.toLowerCase();
 
 		if (fileName.endsWith('.xlsx') || fileName.endsWith('.xls')) {
 			// อ่านไฟล์ Excel (.xlsx / .xls)
-			const reader = new FileReader();
-			reader.onload = (e) => {
+			reader = new FileReader();
+			reader.onload = finish((e) => {
 				try {
 					const data = new Uint8Array(e.target.result);
 					const workbook = XLSX.read(data, { type: 'array' });
@@ -87,20 +104,22 @@ export const smartParseFile = (file, existingProducts = []) => {
 
 					resolve(processParsedRows(jsonRows, headers, existingProducts));
 				} catch (err) { reject(err); }
-			};
+			});
+			reader.onerror = finish(() => reject(reader.error || new Error('อ่านไฟล์ไม่สำเร็จ')))
+			reader.onabort = () => {}
 			reader.readAsArrayBuffer(file);
 		} else {
 			// อ่านไฟล์ CSV
-			Papa.parse(file, {
+			parser = Papa.parse(file, {
 				header: true,
 				skipEmptyLines: true,
-				complete: (results) => {
+				complete: finish((results) => {
 					try {
 						const headers = results.meta.fields || [];
 						resolve(processParsedRows(results.data, headers, existingProducts));
 					} catch (err) { reject(err); }
-				},
-				error: (err) => reject(err)
+				}),
+				error: finish((err) => reject(err))
 			});
 		}
 	});
