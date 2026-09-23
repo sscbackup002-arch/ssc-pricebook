@@ -220,6 +220,40 @@ export default function PosPage({ cart: sharedCart, onCartChange, cartCreatedAt,
     }
   }
 
+  const saveBlobToDevice = async (blob, fileName) => {
+    const file = new File([blob], fileName, { type: blob.type || 'image/png' })
+
+    if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
+      try {
+        await navigator.share({
+          title: fileName,
+          text: 'บันทึกรูปภาพจาก Price Book',
+          files: [file]
+        })
+        return
+      } catch (error) {
+        // บางมือถือไม่ยอม share หรือผู้ใช้ปิดหน้าต่าง ให้ fallback ต่อไป
+      }
+    }
+
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = fileName
+    link.rel = 'noopener'
+    link.style.display = 'none'
+    document.body.appendChild(link)
+
+    try {
+      link.click()
+    } catch (error) {
+      window.open(objectUrl, '_blank', 'noopener,noreferrer')
+    } finally {
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500)
+    }
+  }
+
   const downloadReceiptImage = async () => {
     if (!receiptRef.current) return
     const source = lastReceipt || previewDocument || { number: 'draft' }
@@ -248,14 +282,9 @@ export default function PosPage({ cart: sharedCart, onCartChange, cartCreatedAt,
 
     for (const [index, paper] of pages.entries()) {
       const canvas = await captureA4Document(paper)
-      const dataUrl = canvas.toDataURL('image/png')
-      const link = document.createElement('a')
-      link.href = dataUrl
-      link.download = `${source.number || 'receipt'}${pages.length > 1 ? `-${index + 1}` : ''}.png`
-      link.rel = 'noopener'
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+      const fileName = `${source.number || 'receipt'}${pages.length > 1 ? `-${index + 1}` : ''}.png`
+      await saveBlobToDevice(blob, fileName)
     }
   }
 
