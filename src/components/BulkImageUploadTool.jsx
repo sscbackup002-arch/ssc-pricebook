@@ -1,17 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { doc, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase'
+import { compressImageFile } from '../utils/image'
 
 function readFilesAsDataUrls(files) {
   return Promise.all(
-    Array.from(files || []).map(
-      (file) =>
-        new Promise((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onload = () => resolve(String(reader.result || ''))
-          reader.onerror = () => reject(new Error(`อ่านไฟล์ ${file.name} ไม่สำเร็จ`))
-          reader.readAsDataURL(file)
-        })
+    Array.from(files || []).map((file) =>
+      compressImageFile(file, {
+        maxDimension: 1200,
+        startQuality: 0.78,
+        maxBytes: 360000
+      })
     )
   )
 }
@@ -23,6 +22,8 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [selectedFiles, setSelectedFiles] = useState([])
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [includedProductIds, setIncludedProductIds] = useState(new Set())
 
   const mainCategories = useMemo(
     () => Array.from(new Set((categories || []).filter((category) => !category.parentCategory).map((category) => category.name))).filter(Boolean),
@@ -51,13 +52,31 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
     })
   }, [mainCategory, products, subCategory])
 
+  useEffect(() => {
+    setIncludedProductIds(new Set((matchedProducts || []).map((product) => product.id)))
+  }, [matchedProducts])
+
+  const selectedProducts = useMemo(
+    () => matchedProducts.filter((product) => includedProductIds.has(product.id)),
+    [includedProductIds, matchedProducts]
+  )
+
+  const toggleProductSelection = (productId) => {
+    setIncludedProductIds((current) => {
+      const next = new Set(current)
+      if (next.has(productId)) next.delete(productId)
+      else next.add(productId)
+      return next
+    })
+  }
+
   const handleApply = async () => {
     if (!selectedFiles.length) {
       setMessage('กรุณาเลือกไฟล์รูปภาพก่อน')
       return
     }
-    if (matchedProducts.length === 0) {
-      setMessage('ไม่มีสินค้าที่ตรงกับหมวดหมู่ที่เลือก')
+    if (!selectedProducts.length) {
+      setMessage('ยังไม่มีสินค้าในรายการที่เลือกไว้สำหรับอัปโหลดรูปภาพ')
       return
     }
 
@@ -65,7 +84,7 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
     setMessage('กำลังเชื่อมโยงรูปภาพ...')
     try {
       const dataUrls = await readFilesAsDataUrls(selectedFiles)
-      const updates = matchedProducts.map((product) => {
+      const updates = selectedProducts.map((product) => {
         const existing = Array.isArray(product.images) ? product.images.filter(Boolean) : []
         const unique = [...existing, ...dataUrls].filter((value, index, array) => array.indexOf(value) === index)
         return updateDoc(doc(db, 'products', product.id), {
@@ -76,8 +95,9 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
       })
 
       await Promise.all(updates)
-      setMessage(`เพิ่มรูปภาพให้กับ ${matchedProducts.length} รายการเรียบร้อยแล้ว`)
+      setMessage(`เพิ่มรูปภาพให้กับ ${selectedProducts.length} รายการเรียบร้อยแล้ว`)
       setSelectedFiles([])
+      setIncludedProductIds(new Set(matchedProducts.map((product) => product.id)))
     } catch (error) {
       setMessage(`เพิ่มรูปภาพไม่สำเร็จ: ${error.message}`)
     } finally {
@@ -86,9 +106,9 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
   }
 
   return (
-    <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-      <div className="flex items-center justify-between gap-3 mb-2">
-        <h3 className="text-lg font-bold text-slate-800">🖼️ จัดการรูปภาพสินค้าแบบหลายรายการ</h3>
+    <div className="bulk-image-tool">
+      <div className="bulk-image-header">
+        <h3>🖼️ จัดการรูปภาพสินค้าแบบหลายรายการ</h3>
         <button type="button" className="btn btn-ghost" onClick={() => setIsOpen((value) => !value)}>
           {isOpen ? 'ซ่อน Popup' : 'เปิด Popup'}
         </button>
@@ -129,6 +149,20 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
                 )}
               </div>
 
+              <div className="bulk-image-summary">
+                <div>
+                  <span className="summary-label">รายการที่ตรงเงื่อนไข</span>
+                  <strong>{matchedProducts.length}</strong>
+                </div>
+                <div>
+                  <span className="summary-label">จะอัปโหลด</span>
+                  <strong>{selectedProducts.length}</strong>
+                </div>
+                <button type="button" className="btn btn-ghost" onClick={() => setReviewOpen(true)} disabled={!matchedProducts.length}>
+                  จัดการสินค้า
+                </button>
+              </div>
+
               <label className="field">
                 <span>เลือกไฟล์รูปภาพหลายรายการ (มากกว่า 100 ได้)</span>
                 <input
@@ -139,15 +173,12 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
                 />
               </label>
 
-              <p className="muted small">
-                {matchedProducts.length} รายการจะได้รับรูปภาพจากกลุ่มที่เลือก
-              </p>
-
               {selectedFiles.length > 0 && (
                 <div className="image-batch-preview">
                   {selectedFiles.slice(0, 8).map((file) => (
                     <div key={`${file.name}-${file.lastModified}`} className="image-batch-thumb">
-                      {file.type.startsWith('image/') ? file.name : 'ไฟล์'}
+                      <span>{file.type.startsWith('image/') ? 'IMG' : 'FILE'}</span>
+                      <small>{file.name}</small>
                     </div>
                   ))}
                 </div>
@@ -157,8 +188,69 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
 
               <div className="form-actions">
                 <button type="button" className="btn btn-ghost" onClick={() => setIsOpen(false)}>ปิด</button>
-                <button type="button" className="btn btn-primary" onClick={handleApply} disabled={busy || selectedFiles.length === 0}>
-                  {busy ? 'กำลังบันทึก...' : 'เพิ่มรูปภาพให้สินค้าที่ตรงเงื่อนไข'}
+                <button type="button" className="btn btn-primary" onClick={handleApply} disabled={busy || selectedFiles.length === 0 || !selectedProducts.length}>
+                  {busy ? 'กำลังบันทึก...' : 'ยืนยันอัปโหลดภาพ'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {reviewOpen && (
+        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setReviewOpen(false)}>
+          <div className="modal-card settings-manager" role="dialog" aria-modal="true">
+            <div className="page-head settings-manager-head">
+              <div>
+                <span className="eyebrow">Review selection</span>
+                <h2>เลือกสินค้าไม่ให้รับรูปภาพ</h2>
+              </div>
+              <button className="icon-btn" type="button" onClick={() => setReviewOpen(false)} aria-label="ปิด">✕</button>
+            </div>
+
+            <div className="stack">
+              <div className="review-toolbar">
+                <span className="muted small">เลือกสินค้าที่ต้องการรับภาพจากชุดนี้</span>
+                <div className="review-actions">
+                  <button type="button" className="btn btn-ghost" onClick={() => setIncludedProductIds(new Set(matchedProducts.map((product) => product.id)))}>
+                    เลือกทั้งหมด
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={() => setIncludedProductIds(new Set())}>
+                    เลือกไม่มี
+                  </button>
+                </div>
+              </div>
+
+              {matchedProducts.length === 0 ? (
+                <p className="muted small">ไม่มีสินค้าที่ตรงเงื่อนไขในตอนนี้</p>
+              ) : (
+                <div className="review-list">
+                  {matchedProducts.map((product) => (
+                    <label key={product.id} className="selection-item">
+                      <input
+                        type="checkbox"
+                        checked={includedProductIds.has(product.id)}
+                        onChange={() => toggleProductSelection(product.id)}
+                      />
+                      <div className="selection-item-body">
+                        <strong>{product.name || 'สินค้าไม่มีชื่อ'}</strong>
+                        <span className="muted small">
+                          {product.code || 'ไม่มีรหัส'}
+                          {product.category ? ` • ${product.category}` : ''}
+                          {product.subCategory ? ` / ${product.subCategory}` : ''}
+                        </span>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              <div className="form-actions">
+                <button type="button" className="btn btn-ghost" onClick={() => setReviewOpen(false)}>
+                  ปิด
+                </button>
+                <button type="button" className="btn btn-primary" onClick={() => setReviewOpen(false)}>
+                  ยืนยันการเลือก
                 </button>
               </div>
             </div>

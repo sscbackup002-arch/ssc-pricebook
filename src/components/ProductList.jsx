@@ -115,7 +115,20 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
 
   const filtered = useMemo(() => {
     const s = search.trim().toLowerCase()
-    let list = products
+    const hasExplicitCategoryFilter = Boolean(mainCategoryFilter || subCategoryFilter)
+    const hasSearchMatch = Boolean(s)
+
+    let list = products.filter((p) => {
+      const hasCategory = Boolean(p.category?.trim() || p.subCategory?.trim())
+      if (hasExplicitCategoryFilter) return true
+      if (hasSearchMatch) {
+        const matchesName = p.name?.toLowerCase().includes(s) || false
+        const matchesCode = p.code?.toLowerCase().includes(s) || false
+        if (matchesName || matchesCode) return true
+      }
+      return !hasCategory
+    })
+
     if (s) {
       list = list.filter(
         (p) =>
