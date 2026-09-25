@@ -14,6 +14,7 @@ export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplic
   const [showCost, setShowCost] = useState(false)
   const [addQty, setAddQty] = useState(1)
   const [selectedTierKey, setSelectedTierKey] = useState(null)
+  const [addToast, setAddToast] = useState(false)
   const tiers = useMemo(() => sellableTiers(product), [product])
   const selectedTier = tiers.find((tier) => tier.id === selectedTierKey) || tiers[0]
   const baseUnitName = product?.levels?.at(-1)?.unitName || 'ชิ้น'
@@ -31,6 +32,12 @@ export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplic
       return current
     })
   }, [product?.id, product?.name, tiers])
+
+  useEffect(() => {
+    if (!addToast) return
+    const timeout = window.setTimeout(() => setAddToast(false), 900)
+    return () => window.clearTimeout(timeout)
+  }, [addToast])
 
   const hasStock = product.stock !== null && product.stock !== undefined
   const lowStock =
@@ -95,7 +102,17 @@ export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplic
       <div className="card-tool-buttons">
         {onAddToCart && <>
           <input className="small-number-input" type="number" min="1" value={addQty} onChange={(event) => setAddQty(Math.max(1, Number(event.target.value) || 1))} aria-label="จำนวนที่เพิ่ม" />
-          <button type="button" className="btn btn-primary" onClick={() => onAddToCart(product, selectedTier, addQty)}>+ เพิ่มลงตะกร้า</button>
+          <button
+            type="button"
+            className={`btn btn-primary add-cart-btn ${addToast ? 'add-cart-btn--success' : ''}`}
+            onClick={() => {
+              onAddToCart(product, selectedTier, addQty)
+              setAddToast(true)
+            }}
+            aria-live="polite"
+          >
+            {addToast ? '✓ เพิ่มลงตะกร้าแล้ว' : '+ เพิ่มลงตะกร้า'}
+          </button>
         </>}
         <button type="button" className="btn btn-ghost" onClick={() => setShowCalc((s) => !s)}>
           {showCalc ? 'ซ่อนตัวคำนวณ' : '🧮 คำนวณราคาคุ้มสุด'}

@@ -19,6 +19,7 @@ import JSZip from 'jszip'
 import { addProductToCart, sellableTiers } from '../utils/cart'
 import DocumentTemplate from './DocumentTemplate'
 import { captureA4Document, fitCanvasOnA4 } from '../utils/documentExport'
+import { showToast } from '../utils/toast'
 
 const isMobileDevice = () => /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
 
@@ -127,6 +128,15 @@ export default function PosPage({ cart: sharedCart, onCartChange, cartCreatedAt,
   }
 
   const itMaxQty = (item, qty) => item.tracksStock && item.baseUnitsPerUnit ? Math.min(qty, Math.floor(item.availableStock / item.baseUnitsPerUnit)) : qty
+
+  useEffect(() => {
+    if (!saveMsg) return
+    if (saveMsg.startsWith('✓') || /สำเร็จ|แล้ว/.test(saveMsg)) {
+      showToast(saveMsg, 'success', 3000)
+    } else {
+      showToast(saveMsg, 'error', 3000)
+    }
+  }, [saveMsg])
 
   const updateQty = (key, qty) => {
     if (qty <= 0) {
@@ -569,8 +579,6 @@ export default function PosPage({ cart: sharedCart, onCartChange, cartCreatedAt,
             <span>รวมทั้งหมด</span>
             <span>฿{formatBaht(total)}</span>
           </div>
-
-          {saveMsg && <p className="muted small">{saveMsg}</p>}
 
           <div className="form-actions">
             <button type="button" className="btn btn-danger" onClick={() => { if (window.confirm('คุณต้องการลบสินค้าทั้งหมดในตะกร้าใช่หรือไม่?')) clearCart() }}>

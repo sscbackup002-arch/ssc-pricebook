@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext'
 import { logActivity } from '../utils/activityLog'
 import { uniqueByName } from '../utils/productTaxonomy'
 
-const MAX_MANUAL_SELECTION = 10
+const MAX_MANUAL_SELECTION = 1000
 // ตัวเลือกระดับราคา (Step หน่วย) ให้ตรงกับลำดับ levels ใน "หน่วยและบันไดราคา" ของหน้าแก้ไขสินค้า — 0 = ราคาหน่วยหลัก (Step แรก)
 const PRICE_LEVEL_OPTIONS = Array.from({ length: 11 }, (_, i) => i)
 
@@ -31,6 +31,7 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
   const [bundleQty, setBundleQty] = useState('1')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
+  const [isOpen, setIsOpen] = useState(false)
 
   // สำหรับโหมด "เลือกสินค้าเอง"
   const [candidates, setCandidates] = useState([])
@@ -134,6 +135,25 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
     if (!term) return list
     return list.filter((p) => (p.name || '').toLowerCase().includes(term) || (p.code || '').toLowerCase().includes(term))
   }, [candidates, mainCategory, search, selectedUnit])
+
+  const handleSelectVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      const targetIds = filteredCandidates.map((product) => product.id)
+      const availableSlots = MAX_MANUAL_SELECTION - next.size
+      if (availableSlots <= 0) return prev
+      targetIds.filter((id) => !next.has(id)).slice(0, availableSlots).forEach((id) => next.add(id))
+      return next
+    })
+  }
+
+  const handleClearVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      filteredCandidates.forEach((product) => next.delete(product.id))
+      return next
+    })
+  }
 
   const toggleSelect = (id) => {
     setSelectedIds((prev) => {
@@ -356,18 +376,18 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
     setBusy(false)
   }
 
-  return (
-    <form onSubmit={apply} className="stack">
+  const renderForm = () => (
+    <form onSubmit={apply} className="stack bulk-price-form">
       <p className="muted small">
         ปรับราคาทุก Step ของสินค้าที่ตรงเงื่อนไขในครั้งเดียว — การปรับแบบนี้จะไม่ถูกบันทึกลงประวัติราคารายสินค้า
       </p>
 
-      <div className="field-row">
-        <label className="field">
+      <div className="field-row bulk-price-scope-row">
+        <label className="field bulk-price-scope-option">
           <input type="radio" name="bulk-scope" checked={scope === 'category'} onChange={() => setScope('category')} />
           <span> ปรับตามหมวดหมู่</span>
         </label>
-        <label className="field">
+        <label className="field bulk-price-scope-option">
           <input type="radio" name="bulk-scope" checked={scope === 'manual'} onChange={() => setScope('manual')} />
           <span> เลือกสินค้าเอง (สูงสุด {MAX_MANUAL_SELECTION} รายการ)</span>
         </label>
@@ -401,11 +421,11 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
       </div>
 
       {scope === 'manual' && (
-        <div className="stack">
-          <div className="field-row">
+        <div className="stack bulk-price-selection-panel">
+          <div className="field-row bulk-price-search-row">
             <input
-              className="search-input"
-              placeholder="ค้นหาสินค้าด้วยชื่อ (ทุกหมวดหมู่) — ไม่ต้องเลือกหมวดหมู่ก่อนก็ได้"
+              className="search-input bulk-price-search-input"
+              placeholder="ค้นหาสินค้าด้วยชื่อ (ทุกหมวดหมู่)"
               value={nameSearch}
               onChange={(e) => setNameSearch(e.target.value)}
               onKeyDown={(e) => {
@@ -426,19 +446,29 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
 
           {candidates.length > 0 && (
             <>
-              <input
-                className="search-input"
-                placeholder="กรองชื่อสินค้าหรือรหัสสินค้าในรายการที่โหลดมา..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+              <div className="bulk-price-selection-header">
+                <input
+                  className="search-input bulk-price-search-input"
+                  placeholder="กรองชื่อสินค้าหรือรหัสสินค้า..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                <div className="bulk-price-action-buttons">
+                  <button type="button" className="btn btn-ghost" onClick={handleSelectVisible}>
+                    เลือกทั้งหมด
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={handleClearVisible}>
+                    เลือกไม่มี
+                  </button>
+                </div>
+              </div>
               <p className="muted small">เลือกแล้ว {selectedIds.size} / {MAX_MANUAL_SELECTION} รายการ (พบทั้งหมด {filteredCandidates.length} รายการ)</p>
-              <div style={{ maxHeight: 260, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 8, padding: 8 }}>
+              <div className="bulk-price-list">
                 {filteredCandidates.map((p) => {
                   const noPrice = !p.levels?.length
                   const disabled = noPrice && direction !== 'newPrice'
                   return (
-                    <label key={p.id} className="field-row" style={{ alignItems: 'center', padding: '4px 0', opacity: disabled ? 0.5 : 1 }}>
+                    <label key={p.id} className="field-row bulk-price-item" style={{ opacity: disabled ? 0.5 : 1 }}>
                       <input
                         type="checkbox"
                         checked={selectedIds.has(p.id)}
@@ -530,7 +560,7 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
         />
       </label>
       {previewBundle && (
-        <p className="muted small" style={{ marginTop: -4 }}>
+        <p className="muted small bulk-price-preview">
           ตัวอย่างคำนวณ: {previewBundle.perUnit} บาท/ชิ้น × {previewBundle.quantity} ชิ้น = {previewBundle.bundle} บาท/{previewBundle.bundleLabel}
         </p>
       )}
@@ -539,5 +569,31 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
         {busy ? 'กำลังดำเนินการ...' : 'ปรับราคา'}
       </button>
     </form>
+  )
+
+  return (
+    <div className="bulk-image-tool bulk-price-tool">
+      <div className="bulk-image-header">
+        <h3>💰 ปรับราคาสินค้าแบบหลายรายการ</h3>
+        <button type="button" className="btn btn-ghost" onClick={() => setIsOpen((value) => !value)}>
+          {isOpen ? 'ซ่อน Popup' : 'เปิด Popup'}
+        </button>
+      </div>
+
+      {isOpen && (
+        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setIsOpen(false)}>
+          <div className="modal-card settings-manager bulk-price-modal" role="dialog" aria-modal="true">
+            <div className="page-head settings-manager-head">
+              <div>
+                <span className="eyebrow">Bulk price update</span>
+                <h2>ปรับราคาสินค้าแบบหลายรายการ</h2>
+              </div>
+              <button className="icon-btn" type="button" onClick={() => setIsOpen(false)} aria-label="ปิด">✕</button>
+            </div>
+            <div className="stack">{renderForm()}</div>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }

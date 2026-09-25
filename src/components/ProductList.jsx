@@ -66,6 +66,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
 
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState(new Set())
+  const [selectionSearch, setSelectionSearch] = useState('')
   const [bulkMainCategory, setBulkMainCategory] = useState('')
   const [bulkSubCategory, setBulkSubCategory] = useState('')
   const [bulkBusy, setBulkBusy] = useState(false)
@@ -171,6 +172,23 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
     () => selectionMode ? filtered.filter((product) => !product.category?.trim() && !product.subCategory?.trim()) : filtered,
     [filtered, selectionMode]
   )
+
+  const scopedSelectionIds = useMemo(() => {
+    const query = selectionSearch.trim().toLowerCase()
+    const candidates = query
+      ? visibleProducts.filter((product) => {
+          const haystack = [product.name, product.code, product.category, product.subCategory, product.number]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+          return haystack.includes(query)
+        })
+      : visibleProducts
+    return candidates.map((product) => product.id)
+  }, [selectionSearch, visibleProducts])
+
+  const scopedSelectionAllSelected = scopedSelectionIds.length > 0 && scopedSelectionIds.every((id) => selectedIds.has(id))
+
   const totalItems = visibleProducts.length
   const totalPages = Math.max(1, Math.ceil(totalItems / perPage))
 
@@ -278,11 +296,30 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
     })
   }
 
+  const toggleSelectionScope = () => {
+    if (scopedSelectionIds.length === 0) return
+
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      const allSelected = scopedSelectionIds.every((id) => next.has(id))
+
+      if (allSelected) {
+        scopedSelectionIds.forEach((id) => next.delete(id))
+        return next
+      }
+
+      const available = MAX_BULK_SELECTION - next.size
+      scopedSelectionIds.filter((id) => !next.has(id)).slice(0, available).forEach((id) => next.add(id))
+      return next
+    })
+  }
+
   const exitSelectionMode = () => {
     setSelectionMode(false)
     setSelectedIds(new Set())
     setBulkMainCategory('')
     setBulkSubCategory('')
+    setSelectionSearch('')
   }
 
   const applyBulkCategory = async () => {
@@ -362,22 +399,17 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
 
       {selectionMode && (
         <div className="selection-bar">
-          <span className="count">เลือกแล้ว {selectedIds.size} / {MAX_BULK_SELECTION} รายการ · เหลือสินค้ายังไม่จัดหมวด {visibleProducts.length} รายการ</span>
-          <button className="btn btn-ghost" type="button" onClick={() => {
-            const pageIds = paginated.map((product) => product.id)
-            setSelectedIds((current) => {
-              const next = new Set(current)
-              const pageIsSelected = pageIds.every((id) => next.has(id))
-              if (pageIsSelected) {
-                pageIds.forEach((id) => next.delete(id))
-                return next
-              }
-              const available = MAX_BULK_SELECTION - next.size
-              pageIds.filter((id) => !next.has(id)).slice(0, available).forEach((id) => next.add(id))
-              return next
-            })
-          }}>
-            {paginated.length > 0 && paginated.every((product) => selectedIds.has(product.id)) ? 'ยกเลิกการเลือกหน้านี้' : 'เลือกทั้งหมดในหน้านี้'}
+          <span className="count">เลือกแล้ว {selectedIds.size} / {MAX_BULK_SELECTION} รายการ · {selectionSearch ? `ตรงคำค้น ${scopedSelectionIds.length} รายการ` : `เหลือสินค้ายังไม่จัดหมวด ${visibleProducts.length} รายการ`}</span>
+          <input
+            className="search-input selection-search-input"
+            type="search"
+            placeholder="ค้นหาภายในรายการที่เลือก..."
+            value={selectionSearch}
+            onChange={(event) => setSelectionSearch(event.target.value)}
+            aria-label="ค้นหาภายในรายการที่เลือก"
+          />
+          <button className="btn btn-ghost" type="button" onClick={toggleSelectionScope}>
+            {scopedSelectionAllSelected ? (selectionSearch ? 'ยกเลิกการเลือกที่ค้นเจอ' : 'ยกเลิกการเลือกหน้านี้') : (selectionSearch ? 'เลือกทั้งหมดที่ค้นเจอ' : 'เลือกทั้งหมดในหน้านี้')}
           </button>
           <select
             value={bulkMainCategory}
