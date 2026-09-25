@@ -1108,7 +1108,7 @@ button {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -1117,7 +1117,9 @@ button {
   font-family: var(--font-display);
   color: var(--ink);
   min-width: 0;
+  flex: 1 1 auto;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ladder-price {
@@ -1126,6 +1128,7 @@ button {
   color: var(--ink);
   white-space: nowrap;
   flex-shrink: 0;
+  text-align: right;
 }
 
 .ladder-meta {
@@ -1152,15 +1155,33 @@ button {
     margin-left: 0;
     border-left: 0;
     border-radius: var(--radius-s);
+    padding: 8px 10px;
   }
 
   .ladder-step-row {
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .ladder-unit {
+    font-size: 0.92rem;
+    line-height: 1.3;
   }
 
   .ladder-price {
     font-size: 0.96rem;
+    letter-spacing: -0.02em;
+  }
+
+  .ladder-meta {
+    display: block;
+    font-size: 0.72rem;
+  }
+
+  .ladder-meta span {
+    display: block;
+    width: 100%;
   }
 }
 
