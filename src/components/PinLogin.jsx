@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
+import { showToast } from '../utils/toast'
 
 const MAX_PIN = 6
 const MIN_PIN = 4
@@ -8,6 +9,10 @@ export default function PinLogin() {
   const { loginWithPin, error } = useAuth()
   const [pin, setPin] = useState('')
   const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (error) showToast(error, 'error', 3000)
+  }, [error])
 
   const press = (digit) => {
     if (loading || pin.length >= MAX_PIN) return
@@ -43,8 +48,6 @@ export default function PinLogin() {
             <span key={i} className={`pin-dot ${i < pin.length ? 'filled' : ''}`} />
           ))}
         </div>
-
-        {error && <p className="error-text center">{error}</p>}
 
         <div className="pin-pad">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (

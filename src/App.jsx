@@ -6,6 +6,7 @@ import PinLogin from './components/PinLogin'
 import NavBar from './components/NavBar'
 import ProductList from './components/ProductList'
 import { addProductToCart } from './utils/cart'
+import { showToast } from './utils/toast'
 
 const SettingsPage = lazy(() => import('./components/SettingsPage'))
 const PosPage = lazy(() => import('./components/PosPage'))
@@ -98,26 +99,8 @@ export default function App() {
     }
   }, [profile])
 
-  // ลิงก์แชร์ราคาสาธารณะ — ไม่ต้องล็อกอินด้วย PIN เลย ข้ามทุกด่านตรวจสอบไปเลย
-  if (isPublicView) {
-    return <Suspense fallback={<div className="splash"><span className="brand-mark">฿</span></div>}><PublicPriceList /></Suspense>
-  }
-
-  if (user === undefined || profile === undefined || user === null) {
-    return (
-      <div className="splash">
-        <span className="brand-mark">฿</span>
-      </div>
-    )
-  }
-
-  if (!profile) {
-    return <PinLogin />
-  }
-
-  const role = profile?.role || 'guest'
-  const canEdit = role === 'admin' || role === 'editor'
-  const isAdmin = role === 'admin'
+  const showSplash = !isPublicView && (user === undefined || profile === undefined || user === null)
+  const showPinLogin = !isPublicView && !showSplash && !profile
 
   const navItems = [
     { id: 'products', label: 'สินค้า', icon: '🏷️' },
@@ -130,6 +113,31 @@ export default function App() {
   const handleAdd = () => {
     setTab('products')
     setAddSignal((s) => s + 1)
+  }
+
+  const role = profile?.role || 'guest'
+  const canEdit = role === 'admin' || role === 'editor'
+  const isAdmin = role === 'admin'
+
+  useEffect(() => {
+    if (!dataError) return
+    showToast(dataError, 'error', 3000)
+  }, [dataError])
+
+  if (isPublicView) {
+    return <Suspense fallback={<div className="splash"><span className="brand-mark">฿</span></div>}><PublicPriceList /></Suspense>
+  }
+
+  if (showSplash) {
+    return (
+      <div className="splash">
+        <span className="brand-mark">฿</span>
+      </div>
+    )
+  }
+
+  if (showPinLogin) {
+    return <PinLogin />
   }
 
   return (
@@ -151,7 +159,6 @@ export default function App() {
         </header>
 
         <main className="app-main">
-          {dataError && <p className="error-text">{dataError}</p>}
           <Suspense fallback={<p className="muted">กำลังโหลดหน้า...</p>}>
             {tab === 'products' && (
               <ProductList savedUnits={units} savedCategories={categories} addSignal={addSignal} onAddToCart={addToCart} />

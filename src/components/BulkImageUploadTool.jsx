@@ -24,6 +24,7 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
   const [selectedFiles, setSelectedFiles] = useState([])
   const [reviewOpen, setReviewOpen] = useState(false)
   const [includedProductIds, setIncludedProductIds] = useState(new Set())
+  const [reviewSearch, setReviewSearch] = useState('')
 
   const mainCategories = useMemo(
     () => Array.from(new Set((categories || []).filter((category) => !category.parentCategory).map((category) => category.name))).filter(Boolean),
@@ -60,6 +61,34 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
     () => matchedProducts.filter((product) => includedProductIds.has(product.id)),
     [includedProductIds, matchedProducts]
   )
+
+  const displayedReviewProducts = useMemo(() => {
+    const term = reviewSearch.trim().toLowerCase()
+    if (!term) return matchedProducts
+    return matchedProducts.filter((product) => {
+      const haystack = [product.name, product.code, product.category, product.subCategory, product.number]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(term)
+    })
+  }, [matchedProducts, reviewSearch])
+
+  const handleReviewSelectAll = () => {
+    setIncludedProductIds((current) => {
+      const next = new Set(current)
+      displayedReviewProducts.forEach((product) => next.add(product.id))
+      return next
+    })
+  }
+
+  const handleReviewClearAll = () => {
+    setIncludedProductIds((current) => {
+      const next = new Set(current)
+      displayedReviewProducts.forEach((product) => next.delete(product.id))
+      return next
+    })
+  }
 
   const toggleProductSelection = (productId) => {
     setIncludedProductIds((current) => {
@@ -210,22 +239,29 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
 
             <div className="stack">
               <div className="review-toolbar">
-                <span className="muted small">เลือกสินค้าที่ต้องการรับภาพจากชุดนี้</span>
+                <input
+                  type="search"
+                  className="review-search-input"
+                  placeholder="ค้นหาสินค้าในรายการที่เลือก..."
+                  value={reviewSearch}
+                  onChange={(event) => setReviewSearch(event.target.value)}
+                  aria-label="ค้นหาสินค้าในรายการที่เลือก"
+                />
                 <div className="review-actions">
-                  <button type="button" className="btn btn-ghost" onClick={() => setIncludedProductIds(new Set(matchedProducts.map((product) => product.id)))}>
+                  <button type="button" className="btn btn-ghost" onClick={handleReviewSelectAll}>
                     เลือกทั้งหมด
                   </button>
-                  <button type="button" className="btn btn-ghost" onClick={() => setIncludedProductIds(new Set())}>
+                  <button type="button" className="btn btn-ghost" onClick={handleReviewClearAll}>
                     เลือกไม่มี
                   </button>
                 </div>
               </div>
 
-              {matchedProducts.length === 0 ? (
-                <p className="muted small">ไม่มีสินค้าที่ตรงเงื่อนไขในตอนนี้</p>
+              {displayedReviewProducts.length === 0 ? (
+                <p className="muted small">{matchedProducts.length === 0 ? 'ไม่มีสินค้าที่ตรงเงื่อนไขในตอนนี้' : 'ไม่พบสินค้าที่ตรงกับคำค้นนี้ในรายการที่เลือก'}</p>
               ) : (
                 <div className="review-list">
-                  {matchedProducts.map((product) => (
+                  {displayedReviewProducts.map((product) => (
                     <label key={product.id} className="selection-item">
                       <input
                         type="checkbox"
