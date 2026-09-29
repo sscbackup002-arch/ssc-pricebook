@@ -116,19 +116,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
 
   const filtered = useMemo(() => {
     const s = search.trim().toLowerCase()
-    const hasExplicitCategoryFilter = Boolean(mainCategoryFilter || subCategoryFilter)
-    const hasSearchMatch = Boolean(s)
-
-    let list = products.filter((p) => {
-      const hasCategory = Boolean(p.category?.trim() || p.subCategory?.trim())
-      if (hasExplicitCategoryFilter) return true
-      if (hasSearchMatch) {
-        const matchesName = p.name?.toLowerCase().includes(s) || false
-        const matchesCode = p.code?.toLowerCase().includes(s) || false
-        if (matchesName || matchesCode) return true
-      }
-      return !hasCategory
-    })
+    let list = products
 
     if (s) {
       list = list.filter(
@@ -168,10 +156,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
     setPage(1)
   }, [filtered])
 
-  const visibleProducts = useMemo(
-    () => selectionMode ? filtered.filter((product) => !product.category?.trim() && !product.subCategory?.trim()) : filtered,
-    [filtered, selectionMode]
-  )
+  const visibleProducts = filtered
 
   const scopedSelectionIds = useMemo(() => {
     const query = selectionSearch.trim().toLowerCase()
@@ -399,7 +384,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
 
       {selectionMode && (
         <div className="selection-bar">
-          <span className="count">เลือกแล้ว {selectedIds.size} / {MAX_BULK_SELECTION} รายการ · {selectionSearch ? `ตรงคำค้น ${scopedSelectionIds.length} รายการ` : `เหลือสินค้ายังไม่จัดหมวด ${visibleProducts.length} รายการ`}</span>
+          <span className="count">เลือกแล้ว {selectedIds.size} / {MAX_BULK_SELECTION} รายการ · {selectionSearch ? `ตรงคำค้น ${scopedSelectionIds.length} รายการ` : `สินค้าในรายการ ${visibleProducts.length} รายการ`}</span>
           <input
             className="search-input selection-search-input"
             type="search"

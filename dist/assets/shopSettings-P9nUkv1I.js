@@ -1,0 +1,1 @@
+import{b as n,d as a}from"./firebase-D0K3uPfX.js";import{r as o}from"./react-DJ1oPbzn.js";import{d as u}from"./index-1lLsuwr1.js";const s={name:"สีสกุลไชย"};function m(){const[e,t]=o.useState(s);return o.useEffect(()=>n(a(u,"settings","shop"),r=>t({...s,...r.data()||{}}),()=>t(s)),[]),e}export{m as u};

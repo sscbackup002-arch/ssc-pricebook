@@ -18,6 +18,12 @@ export default function ProductGridCard({ product, onOpen, selectable, selected,
         <div className="grid-tile-overlay">
           <h3 className="grid-tile-name">{product.name}</h3>
           {product.code && <p className="grid-tile-code">{product.code}</p>}
+          {(product.category || product.subCategory) && (
+            <div className="grid-tile-tags">
+              {product.category && <span className="tag tag-category-main">หมวดหลัก: {product.category}</span>}
+              {product.subCategory && <span className="tag tag-category-sub">หมวดย่อย: {product.subCategory}</span>}
+            </div>
+          )}
           <span className={`grid-tile-price ${pending ? 'pending' : ''}`}>{priceText}</span>
         </div>
       </button>

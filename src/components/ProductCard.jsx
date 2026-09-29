@@ -31,8 +31,8 @@ export default function ProductCard({
               <h3>{product.name}</h3>
               {metaLine && <p className="muted small product-meta">{metaLine}</p>}
               <div className="tag-row">
-                {product.category && <span className="tag">{product.category}</span>}
-                {product.subCategory && <span className="tag">{product.subCategory}</span>}
+                {product.category && <span className="tag tag-category-main">หมวดหลัก: {product.category}</span>}
+                {product.subCategory && <span className="tag tag-category-sub">หมวดย่อย: {product.subCategory}</span>}
                 {product.shareEnabled && <span className="tag tag-share">แชร์อยู่</span>}
               </div>
             </div>
