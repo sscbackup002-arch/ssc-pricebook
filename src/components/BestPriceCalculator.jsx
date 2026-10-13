@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { cheapestCombo } from '../utils/priceOptimizer'
+import { cheapestCombo, MAX_COMBO_QTY } from '../utils/priceOptimizer'
 import { formatBaht } from '../utils/format'
 
 export default function BestPriceCalculator({ levels }) {
@@ -19,6 +19,7 @@ export default function BestPriceCalculator({ levels }) {
           type="number"
           inputMode="numeric"
           min="1"
+          max={MAX_COMBO_QTY}
           placeholder={`ต้องการกี่ ${baseUnitName}`}
           value={qty}
           onChange={(e) => setQty(e.target.value)}
@@ -52,7 +53,11 @@ export default function BestPriceCalculator({ levels }) {
           )}
         </div>
       )}
-      {result === null && <p className="muted small">คำนวณไม่ได้ ลองใส่จำนวนใหม่</p>}
+      {result === null && (
+        <p className="muted small">
+          {Number(qty) > MAX_COMBO_QTY ? `คำนวณได้ไม่เกิน ${MAX_COMBO_QTY.toLocaleString('th-TH')} ${baseUnitName}` : 'คำนวณไม่ได้ ลองใส่จำนวนใหม่'}
+        </p>
+      )}
     </div>
   )
 }

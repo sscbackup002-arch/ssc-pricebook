@@ -8,6 +8,7 @@ import { uniqueByName } from '../utils/productTaxonomy'
 const MAX_MANUAL_SELECTION = 1000
 // ตัวเลือกระดับราคา (Step หน่วย) ให้ตรงกับลำดับ levels ใน "หน่วยและบันไดราคา" ของหน้าแก้ไขสินค้า — 0 = ราคาหน่วยหลัก (Step แรก)
 const PRICE_LEVEL_OPTIONS = Array.from({ length: 11 }, (_, i) => i)
+const normalizeUnitName = (value) => String(value ?? '').trim().toLowerCase()
 
 // Firestore batch เขียนได้สูงสุด 500 ต่อครั้ง — แบ่งเป็นชุดละ 450 กันเกินขีดจำกัด
 async function commitInChunks(updates) {
@@ -18,7 +19,7 @@ async function commitInChunks(updates) {
   }
 }
 
-export default function BulkPriceTool({ categories, units = [], products = [], onProductsChange }) {
+export default function BulkPriceTool({ categories, units = [], products = [], onProductsChange, embedded = false }) {
   const { profile } = useAuth()
   const [scope, setScope] = useState('category') // category | manual
   const [mainCategory, setMainCategory] = useState('')
@@ -81,7 +82,6 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
           const subMatch = !subCategory || normalize(p.subCategory) === normalize(subCategory)
           return mainMatch && subMatch
         })
-        .filter((p) => !selectedUnit || (p.levels || []).some((level) => normalize(level.unitName) === normalize(selectedUnit)) || (p.variants || []).some((variant) => (variant.levels || []).some((level) => normalize(level.unitName) === normalize(selectedUnit))))
         .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'th'))
       setCandidates(list)
       setSelectedIds(new Set())
@@ -104,7 +104,6 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
       const list = snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
         .filter((p) => !p.deletedAt)
-        .filter((p) => !selectedUnit || (p.levels || []).some((level) => level.unitName === selectedUnit) || (p.variants || []).some((variant) => (variant.levels || []).some((level) => level.unitName === selectedUnit)))
       setCandidates(list)
       setSelectedIds(new Set())
       setSearch('')
@@ -124,17 +123,13 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
 
   const filteredCandidates = useMemo(() => {
     const term = search.trim().toLowerCase()
-    const normalize = (value) => String(value ?? '').trim().toLowerCase()
     let list = candidates
-    if (selectedUnit) {
-      list = list.filter((p) => (p.levels || []).some((level) => normalize(level.unitName) === normalize(selectedUnit)) || (p.variants || []).some((variant) => (variant.levels || []).some((level) => normalize(level.unitName) === normalize(selectedUnit))))
-    }
     if (mainCategory) {
       list = list.filter((p) => matchesScope(p))
     }
     if (!term) return list
     return list.filter((p) => (p.name || '').toLowerCase().includes(term) || (p.code || '').toLowerCase().includes(term))
-  }, [candidates, mainCategory, search, selectedUnit])
+  }, [candidates, mainCategory, search])
 
   const handleSelectVisible = () => {
     setSelectedIds((prev) => {
@@ -234,14 +229,49 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
   }
 
   const buildUpdatedProductData = (product, sign, val, qtyValue = Number(bundleQty)) => {
+    const buildSelectedUnitLevels = (levels) => {
+      const currentLevels = Array.isArray(levels) ? levels : []
+      const existingIndex = currentLevels.findIndex(
+        (level) => normalizeUnitName(level.unitName) === normalizeUnitName(selectedUnit)
+      )
+
+      if (existingIndex < 0) {
+        if (direction !== 'newPrice') return null
+        const newLevel = {
+          id: `lvl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          unitName: selectedUnit.trim(),
+          price: Math.round(val * 100) / 100,
+          qtyToNext: currentLevels.length ? qtyValue : null
+        }
+        return currentLevels.length ? [newLevel, ...currentLevels] : [newLevel]
+      }
+
+      return currentLevels.map((level, index) => {
+        if (index !== existingIndex) return level
+        const currentPrice = Number(level.price) || 0
+        const nextPrice = direction === 'newPrice'
+          ? val
+          : Math.max(0, currentPrice + (mode === 'percent' ? currentPrice * (val / 100) : val) * sign)
+        return {
+          ...level,
+          price: Math.round(nextPrice * 100) / 100,
+          qtyToNext: index === currentLevels.length - 1 ? null : qtyValue
+        }
+      })
+    }
+
     const nextData = {}
-    const nextLevels = buildAdjustedLevels(product?.levels, sign, val, qtyValue)
+    const nextLevels = selectedUnit
+      ? buildSelectedUnitLevels(product?.levels)
+      : buildAdjustedLevels(product?.levels, sign, val, qtyValue)
     if (nextLevels) nextData.levels = nextLevels
 
     const updatedVariants = Array.isArray(product?.variants)
       ? product.variants.map((variant) => {
-          if (!variant?.useOwnPrice || !Array.isArray(variant.levels) || !variant.levels.length) return variant
-          const nextVariantLevels = buildAdjustedLevels(variant.levels, sign, val, qtyValue)
+          if (!variant?.useOwnPrice || !Array.isArray(variant.levels)) return variant
+          const nextVariantLevels = selectedUnit
+            ? buildSelectedUnitLevels(variant.levels)
+            : buildAdjustedLevels(variant.levels, sign, val, qtyValue)
           return nextVariantLevels ? { ...variant, levels: nextVariantLevels } : variant
         })
       : []
@@ -262,19 +292,24 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
       ? candidates.find((p) => selectedIds.has(p.id)) || null
       : (mainCategory ? candidates.find((p) => !p.deletedAt) || null : null)
 
-    const targetLevel = targetProduct ? getPreviewTarget(targetProduct) : null
+    const targetLevel = targetProduct && selectedUnit
+      ? (targetProduct.levels || []).find((level) => normalizeUnitName(level.unitName) === normalizeUnitName(selectedUnit))
+      : targetProduct ? getPreviewTarget(targetProduct) : null
     const ratio = Number(targetLevel?.qtyToNext)
-    const quantity = Number.isFinite(ratio) && ratio > 0 ? ratio : qtyPerUnit
+    const targetLevelIsBase = targetLevel && (targetProduct?.levels || []).at(-1) === targetLevel
+    const quantity = selectedUnit
+      ? targetLevelIsBase || (targetProduct && !targetLevel && !(targetProduct.levels || []).length) ? 1 : qtyPerUnit
+      : Number.isFinite(ratio) && ratio > 0 ? ratio : qtyPerUnit
 
     const perUnit = Number(amount)
     return {
       quantity,
       perUnit,
       bundle: Math.round((perUnit * quantity) * 100) / 100,
-      unitName: targetLevel?.unitName || 'หน่วย',
-      bundleLabel: targetLevel?.unitName || 'หน่วย'
+      unitName: selectedUnit || targetLevel?.unitName || 'หน่วย',
+      bundleLabel: selectedUnit || targetLevel?.unitName || 'หน่วย'
     }
-  }, [amount, bundleQty, candidates, mainCategory, scope, selectedIds])
+  }, [amount, bundleQty, candidates, mainCategory, scope, selectedIds, selectedUnit])
 
   const apply = async (e) => {
     e.preventDefault()
@@ -378,9 +413,9 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
 
   const renderForm = () => (
     <form onSubmit={apply} className="stack bulk-price-form">
-      <p className="muted small">
+      {!embedded && <p className="muted small">
         ปรับราคาทุก Step ของสินค้าที่ตรงเงื่อนไขในครั้งเดียว — การปรับแบบนี้จะไม่ถูกบันทึกลงประวัติราคารายสินค้า
-      </p>
+      </p>}
 
       <div className="field-row bulk-price-scope-row">
         <label className="field bulk-price-scope-option">
@@ -510,7 +545,7 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
       <div className="field-row">
         <label className="field">
           <span>ระดับราคา (Step หน่วย)</span>
-          <select value={levelIndex} onChange={(e) => setLevelIndex(e.target.value)}>
+          <select value={levelIndex} onChange={(e) => setLevelIndex(e.target.value)} disabled={Boolean(selectedUnit)}>
             <option value="all">ทุกระดับราคา (ค่าเริ่มต้น)</option>
             {PRICE_LEVEL_OPTIONS.map((i) => (
               <option key={i} value={i}>
@@ -520,9 +555,9 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
           </select>
         </label>
         <label className="field">
-          <span>หน่วยนับ</span>
+          <span>หน่วยนับที่จะเพิ่ม/ปรับ</span>
           <select value={selectedUnit} onChange={(e) => setSelectedUnit(e.target.value)}>
-            <option value="">ทุกหน่วยนับ</option>
+            <option value="">ทุกหน่วยนับ (ใช้ระดับราคา)</option>
             {unitOptions.map((unit) => (
               <option key={unit} value={unit}>{unit}</option>
             ))}
@@ -530,10 +565,9 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
         </label>
       </div>
       <p className="muted small">
-        ระดับราคาอ้างอิงตามลำดับ Step ในหน้า "หน่วยและบันไดราคา" ของเมนูแก้ไขสินค้า (หน่วยฐานอยู่บนสุดเสมอ) — ระดับ 0 คือหน่วยฐาน ระดับ 1,2,3... คือ Step ที่ใหญ่ขึ้นเรื่อย ๆ ถัดจากหน่วยฐาน
-        สำหรับระดับที่มีจำนวนต่อหน่วยมากกว่า 1 เช่น 12 ชิ้น/แพ็ค ระบบจะคำนวณให้เป็น ราคาต่อหน่วย × จำนวนชิ้น แล้วเก็บเป็นราคาครั้งละทั้งแพ็คอัตโนมัติ
-        ถ้าเลือกทิศทาง "ตั้งราคาใหม่" และสินค้ายังไม่มี Step ตามที่เลือก ระบบจะสร้าง Step ใหม่ให้อัตโนมัติ (เหมือนกดปุ่ม "+ เพิ่ม Step" ในหน้าแก้ไขสินค้า แล้วยังต้องไปตั้งชื่อหน่วยและจำนวนต่อหน่วยเองภายหลัง)
-        แต่ถ้าเลือกทิศทาง "เพิ่ม/ลดราคา" สินค้าที่ไม่มี Step ตามที่เลือกจะถูกข้ามไป เพราะไม่มีราคาเดิมให้คำนวณเพิ่ม/ลด
+        เมื่อเลือกหน่วยนับ ระบบจะใช้หน่วยนั้นเป็น Step เป้าหมายกับสินค้าที่เลือก โดยเพิ่มเป็น Step ใหม่เมื่อเลือก "ตั้งราคาใหม่" หรืออัปเดตราคา/จำนวนของ Step ชื่อเดียวกันที่มีอยู่แล้ว รายการสินค้าไม่ได้ถูกกรองด้วยหน่วยนับนี้
+        ถ้าเลือกเพิ่ม/ลดราคา สินค้าที่ไม่มี Step หน่วยนี้จะถูกข้ามเพราะไม่มีราคาเดิมให้คำนวณ หากไม่เลือกหน่วยนับ ระบบจะปรับตามระดับราคาใน Step ตามปกติ: ระดับ 0 คือหน่วยฐาน ส่วนระดับ 1,2,3... คือ Step ที่ใหญ่ขึ้นตามลำดับในหน้า "หน่วยและบันไดราคา"
+        ราคาที่กรอกเป็นราคาต่อหน่วยฐาน และจำนวนชิ้น/หน่วยใช้กำหนดอัตราแปลงของ Step ใหม่หรือ Step ที่เลือก
       </p>
       <label className="field">
         <span>{direction === 'newPrice' ? 'ราคาขายต่อหน่วยใหม่ (บาท/ชิ้น)' : 'จำนวน'}</span>
@@ -570,6 +604,8 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
       </button>
     </form>
   )
+
+  if (embedded) return <div className="settings-tool-embedded">{renderForm()}</div>
 
   return (
     <div className="bulk-image-tool bulk-price-tool">

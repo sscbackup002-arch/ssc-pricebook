@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore'
-import { createPortal } from 'react-dom'
 import { db } from '../firebase'
+import PopupLayer from './PopupLayer'
 
 export default function CategoriesManager({ categories = [], onClose }) {
   const safeCategories = Array.isArray(categories) ? categories : []
@@ -25,12 +25,6 @@ export default function CategoriesManager({ categories = [], onClose }) {
     const parent = safeCategories.find((candidate) => categoryId(candidate) === category.parentCategory)
     return category.parentCategory === selectedMain || category.parentCategory === selectedMainName || categoryName(parent) === selectedMainName
   }).filter((category) => categoryName(category).toLowerCase().includes(searchTerm.toLowerCase())))
-
-  useEffect(() => {
-    const closeOnEscape = (event) => event.key === 'Escape' && onClose()
-    document.addEventListener('keydown', closeOnEscape)
-    return () => document.removeEventListener('keydown', closeOnEscape)
-  }, [onClose])
 
   const resetForm = () => { setDraftName(''); setDraftParent(selectedMainName); setEditingId(null); setFormOpen(false); setError('') }
   const startAddMain = () => { setDraftName(''); setDraftParent(''); setEditingId(null); setFormOpen(true); setError('') }
@@ -87,16 +81,9 @@ export default function CategoriesManager({ categories = [], onClose }) {
     return first.toUpperCase()
   }
 
-  return createPortal(
-    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="modal-card settings-manager category-manager" role="dialog" aria-modal="true" aria-labelledby="categories-title">
-        <div className="page-head settings-manager-head">
-          <div>
-            <span className="eyebrow">จัดการข้อมูล</span>
-            <h2 id="categories-title">หมวดหมู่สินค้า</h2>
-          </div>
-          <button className="icon-btn" type="button" onClick={onClose} aria-label="ปิด">✕</button>
-        </div>
+  return (
+    <PopupLayer title="หมวดหมู่สินค้า" description={`จัดการหมวดหมู่หลักและหมวดย่อย · ${safeCategories.length} รายการ`} onClose={onClose} className="settings-popup settings-popup-wide">
+      <div className="settings-manager category-manager">
 
         <div className="category-layout">
           <aside className="category-mains">
@@ -195,7 +182,6 @@ export default function CategoriesManager({ categories = [], onClose }) {
           </section>
         </div>
       </div>
-    </div>,
-    document.body
+    </PopupLayer>
   )
 }

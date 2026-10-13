@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore'
-import { createPortal } from 'react-dom'
 import { db } from '../firebase'
+import PopupLayer from './PopupLayer'
 
 export default function UnitsManager({ units = [], onClose }) {
   const [searchTerm, setSearchTerm] = useState('')
@@ -19,12 +19,6 @@ export default function UnitsManager({ units = [], onClose }) {
     return valueA.localeCompare(valueB, 'th', { sensitivity: 'base' }) || valueA.localeCompare(valueB)
   })
   const filteredUnits = sortedUnits.filter((unit) => (typeof unit === 'string' ? unit : unit?.name || '').toLowerCase().includes(searchTerm.toLowerCase()))
-
-  useEffect(() => {
-    const closeOnEscape = (event) => event.key === 'Escape' && onClose()
-    document.addEventListener('keydown', closeOnEscape)
-    return () => document.removeEventListener('keydown', closeOnEscape)
-  }, [onClose])
 
   const resetForm = () => { setDraftName(''); setEditingId(null); setFormOpen(false); setError('') }
   const startEdit = (unit) => { setEditingId(typeof unit === 'string' ? unit : unit?.id || null); setDraftName(typeof unit === 'string' ? unit : unit?.name || ''); setFormOpen(true); setError('') }
@@ -46,8 +40,6 @@ export default function UnitsManager({ units = [], onClose }) {
     catch (deleteError) { setError(`ลบหน่วยนับไม่สำเร็จ: ${deleteError.message}`) }
   }
 
-  // สแกนหาหน่วยนับที่ชื่อซ้ำกัน (ไม่สนตัวพิมพ์เล็ก-ใหญ่/ช่องว่างหน้า-หลัง) แล้วลบส่วนที่ซ้ำทิ้ง เหลือไว้ชื่อละ 1 รายการ
-  // สินค้าที่ใช้หน่วยนี้อยู่ไม่ได้รับผลกระทบ เพราะสินค้าเก็บ "ชื่อหน่วย" เป็นข้อความ ไม่ได้อ้างอิง id ของหน่วยนับ
   const checkDuplicateUnits = async () => {
     const seen = new Map()
     const duplicateIds = []
@@ -58,11 +50,7 @@ export default function UnitsManager({ units = [], onClose }) {
       if (seen.has(name)) duplicateIds.push(unit.id)
       else seen.set(name, unit.id)
     })
-
-    if (duplicateIds.length === 0) {
-      setDedupeMessage('ไม่พบหน่วยนับที่ชื่อซ้ำกัน')
-      return
-    }
+    if (!duplicateIds.length) { setDedupeMessage('ไม่พบหน่วยนับที่ชื่อซ้ำกัน'); return }
     if (!window.confirm(`พบหน่วยนับชื่อซ้ำกัน ${duplicateIds.length} รายการ (จะเก็บไว้ชื่อละ 1 รายการ) ต้องการลบส่วนที่ซ้ำหรือไม่?`)) return
 
     setDedupeBusy(true)
@@ -74,23 +62,22 @@ export default function UnitsManager({ units = [], onClose }) {
         await batch.commit()
       }
       setDedupeMessage(`ลบหน่วยนับที่ซ้ำแล้ว ${duplicateIds.length} รายการ`)
-    } catch (dedupeError) {
-      setDedupeMessage(`ลบหน่วยนับที่ซ้ำไม่สำเร็จ: ${dedupeError.message}`)
-    }
+    } catch (dedupeError) { setDedupeMessage(`ลบหน่วยนับที่ซ้ำไม่สำเร็จ: ${dedupeError.message}`) }
     setDedupeBusy(false)
   }
 
-  return createPortal(
-    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="modal-card settings-manager" role="dialog" aria-modal="true" aria-labelledby="units-title">
-        <div className="page-head settings-manager-head"><div><span className="eyebrow">จัดการข้อมูล</span><h2 id="units-title">หน่วยนับ</h2></div><button className="icon-btn" type="button" onClick={onClose} aria-label="ปิด">✕</button></div>
-        <div className="settings-toolbar"><input className="search-input" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="ค้นหาหน่วยนับ..." autoFocus /><button className="btn btn-ghost" type="button" onClick={checkDuplicateUnits} disabled={dedupeBusy}>{dedupeBusy ? 'กำลังตรวจสอบ...' : '🧹 ตรวจสอบหน่วยนับซ้ำ'}</button><button className="btn btn-primary" type="button" onClick={() => { resetForm(); setFormOpen(true) }}>+ เพิ่มหน่วย</button></div>
+  return (
+    <PopupLayer title="หน่วยนับ" description={`จัดการหน่วยนับที่ใช้กับสินค้า · ${filteredUnits.length} รายการ`} onClose={onClose} className="settings-popup settings-popup-wide">
+      <div className="settings-manager">
+        <div className="settings-toolbar">
+          <input className="search-input" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="ค้นหาหน่วยนับ..." autoFocus />
+          <button className="btn btn-secondary" type="button" onClick={checkDuplicateUnits} disabled={dedupeBusy}>{dedupeBusy ? 'กำลังตรวจสอบ...' : 'ตรวจสอบหน่วยนับซ้ำ'}</button>
+          <button className="btn btn-primary" type="button" onClick={() => { resetForm(); setFormOpen(true) }}>+ เพิ่มหน่วย</button>
+        </div>
         {dedupeMessage && <p className="muted small">{dedupeMessage}</p>}
-        <p className="muted small">พบ {filteredUnits.length} รายการ</p>
         {formOpen && <div className="settings-form"><div className="field-row"><input className="search-input" value={draftName} onChange={(event) => setDraftName(event.target.value)} placeholder="ชื่อหน่วยนับ" autoFocus /><button className="btn btn-primary" type="button" onClick={handleSave} disabled={saving}>{saving ? 'กำลังบันทึก...' : 'บันทึก'}</button><button className="btn btn-ghost" type="button" onClick={resetForm}>ยกเลิก</button></div>{error && <p className="error-text">{error}</p>}</div>}
         <div className="settings-list">{filteredUnits.length === 0 ? <p className="empty-state">ไม่พบหน่วยนับ</p> : filteredUnits.map((unit, index) => { const name = typeof unit === 'string' ? unit : unit?.name || 'ไม่มีชื่อ'; const id = typeof unit === 'string' ? unit : unit?.id || index; return <div className="settings-list-row" key={id}><strong>{name}</strong><div className="row-actions"><button className="btn btn-ghost" type="button" onClick={() => startEdit(unit)}>แก้ไข</button><button className="btn btn-danger-soft" type="button" onClick={() => handleDelete(id)}>ลบ</button></div></div> })}</div>
       </div>
-    </div>,
-    document.body
+    </PopupLayer>
   )
 }

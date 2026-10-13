@@ -50,7 +50,7 @@ async function syncPublicMirror(id, data) {
   }
 }
 
-export default function ProductList({ savedUnits, savedCategories, addSignal, onAddToCart }) {
+export default function ProductList({ savedUnits, savedCategories, addSignal, onAddToCart, onProductFormStateChange }) {
   const { profile } = useAuth()
   const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
   const [products, setProducts] = useState([])
@@ -281,6 +281,8 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
     })
   }
 
+  const cancelEditing = useCallback(() => setEditing(null), [])
+
   const toggleSelectionScope = () => {
     if (scopedSelectionIds.length === 0) return
 
@@ -367,7 +369,8 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
           savedUnits={savedUnits}
           savedCategories={savedCategories}
           onSubmit={handleSubmit}
-          onCancel={() => setEditing(null)}
+          onCancel={cancelEditing}
+          onFormStateChange={onProductFormStateChange}
         />
       </div>
     )

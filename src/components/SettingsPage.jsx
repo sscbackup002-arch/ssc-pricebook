@@ -1,267 +1,395 @@
-import React, { useEffect, useState } from 'react';
-import { collection, doc, getDocs, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
-import UnitsManager from './UnitsManager';
-import CategoriesManager from './CategoriesManager';
-import CsvTools from './CsvTools';
-import BulkPriceTool from './BulkPriceTool';
-import BackupTools from './BackupTools';
-import TrashBin from './TrashBin';
-import BulkImageUploadTool from './BulkImageUploadTool';
-import { useAuth } from '../context/AuthContext';
-import { handleCleanDuplicateProducts } from '../utils/cleanProducts';
-import { db } from '../firebase';
-import { useShopSettings } from '../utils/shopSettings';
+import { useEffect, useMemo, useState } from 'react'
+import { collection, doc, getDocs, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore'
+import { db } from '../firebase'
+import { useAuth } from '../context/AuthContext'
+import { useShopSettings } from '../utils/shopSettings'
+import { cleanDuplicateProducts } from '../utils/cleanProducts'
+import PopupLayer from './PopupLayer'
+import Icon from './Icon'
+import UnitsManager from './UnitsManager'
+import CategoriesManager from './CategoriesManager'
+import CsvTools from './CsvTools'
+import BulkPriceTool from './BulkPriceTool'
+import BackupTools from './BackupTools'
+import TrashBin from './TrashBin'
+import BulkImageUploadTool from './BulkImageUploadTool'
+import PromptPayQrPopup from './PromptPayQrPopup'
+import PromptPayAccountsEditor from './PromptPayAccountsEditor'
+import { getPromptPayAccounts } from '../utils/promptPay'
 
-const uniqueCategoryCount = (categories) => new Set((categories || []).map((category) => `${category.parentCategory || ''}:${String(category.name || '').trim()}`).filter((key) => !key.endsWith(':'))).size;
+const uniqueCategoryCount = (categories) => new Set((categories || []).map((category) => `${category.parentCategory || ''}:${String(category.name || '').trim()}`).filter((key) => !key.endsWith(':'))).size
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+const roleLabels = { admin: 'แอดมิน', editor: 'ผู้แก้ไข', guest: 'ดูอย่างเดียว' }
 
-export default function SettingsPage({ units, categories, products = [], onProductsChange }) {
-  const { profile } = useAuth();
-  const canEdit = profile?.role === 'admin' || profile?.role === 'editor';
-  const isAdmin = profile?.role === 'admin';
-  const [copied, setCopied] = useState(false);
-  const remoteShopDetails = useShopSettings();
-  const [shopDetails, setShopDetails] = useState(remoteShopDetails);
-  const [shopMessage, setShopMessage] = useState('');
-  const [shopSaveError, setShopSaveError] = useState('');
+const toMillis = (value) => value?.toMillis?.() ?? (value instanceof Date ? value.getTime() : 0)
 
-  // State สำหรับเปิด/ปิด Pop-up
-  const [showUnitModal, setShowUnitModal] = useState(false);
-  const [showCategoryModal, setShowCategoryModal] = useState(false);
-  const [showShopModal, setShowShopModal] = useState(false);
-  const [deletingAll, setDeletingAll] = useState(false);
-  const [deleteAllMessage, setDeleteAllMessage] = useState('');
+function SettingRow({ icon, title, subtitle, count, tone, onClick }) {
+  return (
+    <button type="button" className={`settings-row settings-row-${tone}`} onClick={onClick}>
+      <span className="settings-row-icon"><Icon name={icon} /></span>
+      <span className="settings-row-copy">
+        <span className="settings-row-title">{title}</span>
+        <span className="settings-row-subtitle">{subtitle}</span>
+      </span>
+      {count !== undefined && <span className="settings-row-count">{count}</span>}
+      <span className="settings-row-chevron" aria-hidden="true">›</span>
+    </button>
+  )
+}
 
-  const shareUrl = `${window.location.origin}${window.location.pathname}?share=1`;
+function SettingsGroup({ title, children, className = '' }) {
+  if (!children) return null
+  return (
+    <section className={`settings-group ${className}`}>
+      <h3>{title}</h3>
+      <div className="settings-group-rows">{children}</div>
+    </section>
+  )
+}
+
+export default function SettingsPage({ units = [], categories = [], products = [], onProductsChange }) {
+  const { profile } = useAuth()
+  const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
+  const isAdmin = profile?.role === 'admin'
+  const [activeDialog, setActiveDialog] = useState('')
+  const [dangerOpen, setDangerOpen] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [infoDialog, setInfoDialog] = useState('')
+  const [shopBusy, setShopBusy] = useState(false)
+  const [shopError, setShopError] = useState('')
+  const [dangerMessage, setDangerMessage] = useState('')
+  const [deletingAll, setDeletingAll] = useState(false)
+  const [deletePhrase, setDeletePhrase] = useState('')
+  const [cleaningDuplicates, setCleaningDuplicates] = useState(false)
+  const [promptPayTest, setPromptPayTest] = useState(null)
+  const [promptPayDraft, setPromptPayDraft] = useState({ accounts: [], defaultId: '' })
+  const remoteShopDetails = useShopSettings()
+  const [shopDetails, setShopDetails] = useState(remoteShopDetails)
+  const shareUrl = `${window.location.origin}${window.location.pathname}?share=1`
+  const activeProducts = useMemo(() => products.filter((product) => !product.deletedAt), [products])
+  const trashedCount = useMemo(
+    () => products.filter((product) => product.deletedAt && toMillis(product.deletedAt) >= Date.now() - RETENTION_MS).length,
+    [products]
+  )
+  const duplicateGroups = useMemo(() => {
+    const groups = new Map()
+    activeProducts.forEach((product) => {
+      const name = String(product.name || '').trim()
+      if (!name) return
+      const key = name.toLowerCase()
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key).push(product)
+    })
+    return [...groups.values()].filter((group) => group.length > 1)
+  }, [activeProducts])
+  const duplicatePreview = useMemo(() => duplicateGroups.slice(0, 10).map((group) => ({
+    keep: group[0],
+    move: group.slice(1)
+  })), [duplicateGroups])
+
+  useEffect(() => setShopDetails(remoteShopDetails), [remoteShopDetails])
+  useEffect(() => {
+    if (activeDialog !== 'price' && activeDialog !== 'images') setInfoDialog('')
+  }, [activeDialog])
 
   const copyLink = async () => {
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error('Failed to copy', err);
+      await navigator.clipboard.writeText(shareUrl)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch (error) {
+      setShopError(`คัดลอกลิงก์ไม่สำเร็จ: ${error.message}`)
     }
-  };
-
-  useEffect(() => setShopDetails(remoteShopDetails), [remoteShopDetails]);
+  }
 
   const saveShopDetails = async () => {
+    setShopBusy(true)
+    setShopError('')
     try {
-      await setDoc(doc(db, 'settings', 'shop'), { ...shopDetails, updatedAt: serverTimestamp(), updatedByName: profile?.name || '' }, { merge: true });
-      setShopDetails((current) => ({ ...current, ...shopDetails }));
-      setShopMessage('บันทึกรายละเอียดร้านแล้ว');
-      setShopSaveError('');
+      const { promptPayAccounts: _a, promptPayDefaultId: _d, promptPayId: _i, ...shopOnly } = shopDetails
+      await setDoc(doc(db, 'settings', 'shop'), {
+        ...shopOnly,
+        updatedAt: serverTimestamp(),
+        updatedByName: profile?.name || ''
+      }, { merge: true })
+      setActiveDialog('')
     } catch (error) {
-      setShopSaveError(error?.message || 'บันทึกรายละเอียดร้านไม่สำเร็จ');
-      setShopMessage('');
-    }
-  };
-
-  const handleDeleteAllProducts = async () => {
-    if (!isAdmin || deletingAll) return;
-    setDeleteAllMessage('กำลังตรวจสอบรายการสินค้า...');
-    let activeProducts;
-    try {
-      const productsSnapshot = await getDocs(collection(db, 'products'));
-      activeProducts = productsSnapshot.docs.filter((item) => !item.data().deletedAt);
-    } catch (error) {
-      setDeleteAllMessage(`โหลดสินค้าไม่สำเร็จ: ${error.message}`);
-      return;
-    }
-    if (!activeProducts.length) {
-      alert('ไม่พบสินค้าที่ใช้งานอยู่');
-      return;
-    }
-    if (!window.confirm(`ยืนยันย้ายสินค้าทั้งหมด ${activeProducts.length} รายการไปถังขยะหรือไม่?`)) return;
-    if (!window.confirm('การทำรายการนี้จะซ่อนสินค้าทั้งหมดจากหน้าสินค้า แต่ยังกู้คืนได้จากถังขยะ ยืนยันอีกครั้งหรือไม่?')) return;
-    setDeletingAll(true);
-    setDeleteAllMessage(`กำลังย้ายสินค้า ${activeProducts.length} รายการไปถังขยะ...`);
-    try {
-      for (let index = 0; index < activeProducts.length; index += 450) {
-        const batch = writeBatch(db);
-        activeProducts.slice(index, index + 450).forEach((item) => {
-          batch.update(doc(db, 'products', item.id), {
-            deletedAt: serverTimestamp(),
-            deletedBy: { name: profile?.name || '', role: profile?.role || '' },
-            updatedAt: serverTimestamp()
-          });
-        });
-        await batch.commit();
-      }
-      alert(`ย้ายสินค้าไปถังขยะแล้ว ${activeProducts.length} รายการ`);
-      setDeleteAllMessage(`ย้ายสินค้า ${activeProducts.length} รายการไปถังขยะแล้ว`);
-    } catch (error) {
-      alert(`ลบสินค้าทั้งหมดไม่สำเร็จ: ${error.message}`);
-      setDeleteAllMessage(`ย้ายสินค้าไม่สำเร็จ: ${error.code === 'permission-denied' ? 'ไม่มีสิทธิ์ หรือ Firestore rules ยังไม่อัปเดต' : error.message}`);
+      setShopError(`บันทึกรายละเอียดร้านไม่สำเร็จ: ${error.message}`)
     } finally {
-      setDeletingAll(false);
+      setShopBusy(false)
     }
-  };
+  }
+
+  const savePromptPay = async () => {
+    if (!isAdmin) return
+    setShopBusy(true)
+    setShopError('')
+    try {
+      const { accounts, defaultId } = promptPayDraft
+      const defaultAccount = accounts.find((account) => account.id === defaultId) || accounts[0]
+      await setDoc(doc(db, 'settings', 'shop'), {
+        promptPayAccounts: accounts,
+        promptPayDefaultId: defaultAccount?.id || '',
+        promptPayId: defaultAccount?.promptPayId || '',
+        updatedAt: serverTimestamp(),
+        updatedByName: profile?.name || ''
+      }, { merge: true })
+      setActiveDialog('')
+    } catch (error) {
+      setShopError(`บันทึกบัญชีธนาคารไม่สำเร็จ: ${error.message}`)
+    } finally {
+      setShopBusy(false)
+    }
+  }
+
+  const deleteAllProducts = async () => {
+    if (!isAdmin || deletingAll || deletePhrase.trim() !== 'ลบทั้งหมด') return
+    setDeletingAll(true)
+    setDangerMessage('กำลังตรวจสอบรายการสินค้า...')
+    try {
+      const productsSnapshot = await getDocs(collection(db, 'products'))
+      const targets = productsSnapshot.docs.filter((item) => !item.data().deletedAt)
+      if (!targets.length) {
+        setDangerMessage('ไม่พบสินค้าที่ใช้งานอยู่')
+        return
+      }
+      for (let index = 0; index < targets.length; index += 450) {
+        const batch = writeBatch(db)
+        targets.slice(index, index + 450).forEach((item) => batch.update(doc(db, 'products', item.id), {
+          deletedAt: serverTimestamp(),
+          deletedBy: { name: profile?.name || '', role: profile?.role || '' },
+          updatedAt: serverTimestamp()
+        }))
+        await batch.commit()
+      }
+      setDangerMessage(`ย้ายสินค้า ${targets.length} รายการไปถังขยะแล้ว`)
+      setDeletePhrase('')
+    } catch (error) {
+      setDangerMessage(`ย้ายสินค้าไม่สำเร็จ: ${error.code === 'permission-denied' ? 'ไม่มีสิทธิ์ หรือ Firestore rules ยังไม่อัปเดต' : error.message}`)
+    } finally {
+      setDeletingAll(false)
+    }
+  }
+
+  const cleanDuplicates = async () => {
+    if (!isAdmin || cleaningDuplicates || !duplicateGroups.length) return
+    setCleaningDuplicates(true)
+    setDangerMessage('กำลังย้ายสินค้าชื่อซ้ำไปถังขยะ...')
+    try {
+      const result = await cleanDuplicateProducts()
+      setDangerMessage(result.duplicateCount
+        ? `ย้ายสินค้าชื่อซ้ำไปถังขยะแล้ว ${result.duplicateCount} รายการ`
+        : 'ไม่พบสินค้าที่มีชื่อซ้ำกัน')
+    } catch (error) {
+      setDangerMessage(`เคลียร์สินค้าชื่อซ้ำไม่สำเร็จ: ${error.message}`)
+    } finally {
+      setCleaningDuplicates(false)
+    }
+  }
+
+  const promptPayAccounts = useMemo(() => getPromptPayAccounts(shopDetails), [shopDetails])
+
+  const groups = [
+    {
+      title: 'ร้านและการแชร์',
+      className: 'settings-group-shop',
+      rows: [
+        ...(canEdit ? [{ icon: 'store', title: 'ข้อมูลหัวเอกสาร', subtitle: 'รายละเอียดร้านที่แสดงบนเอกสาร', tone: 'shop', onClick: () => { setShopError(''); setActiveDialog('shop') } }] : []),
+        ...(isAdmin ? [{ icon: 'qr', title: 'บัญชีธนาคาร', subtitle: `${promptPayAccounts.length} บัญชี · ใช้สร้าง QR รับเงิน`, count: promptPayAccounts.length, tone: 'shop', onClick: () => { setShopError(''); setPromptPayDraft({ accounts: promptPayAccounts, defaultId: shopDetails.promptPayDefaultId || promptPayAccounts[0]?.id || '' }); setActiveDialog('promptpay') } }] : []),
+        { icon: 'share', title: 'ลิงก์แชร์ราคาให้ลูกค้า', subtitle: 'เปิดดูตัวอย่างและคัดลอกลิงก์', tone: 'shop', onClick: () => setActiveDialog('share') }
+      ]
+    },
+    {
+      title: 'ข้อมูลพื้นฐาน',
+      className: 'settings-group-data',
+      rows: [
+        { icon: 'unit', title: 'หน่วยนับ', subtitle: `${units.length} รายการ`, count: units.length, tone: 'data', onClick: () => setActiveDialog('units') },
+        { icon: 'category', title: 'หมวดหมู่สินค้า', subtitle: `${uniqueCategoryCount(categories)} รายการ`, count: uniqueCategoryCount(categories), tone: 'data', onClick: () => setActiveDialog('categories') }
+      ]
+    },
+    {
+      title: 'เครื่องมือสินค้า',
+      className: 'settings-group-tools',
+      rows: [
+        { icon: 'price', title: 'ปรับราคาหลายรายการ', subtitle: 'ปรับราคาเป็นชุดตามหมวดหมู่หรือสินค้าที่เลือก', tone: 'tools', onClick: () => setActiveDialog('price') },
+        { icon: 'image', title: 'จัดการรูปภาพหลายรายการ', subtitle: 'จับคู่และเพิ่มรูปภาพให้สินค้าเป็นชุด', count: activeProducts.length, tone: 'tools', onClick: () => setActiveDialog('images') },
+        { icon: 'sheet', title: 'นำเข้า/ส่งออก Excel-CSV', subtitle: 'จัดการข้อมูลสินค้าด้วยไฟล์', tone: 'tools', onClick: () => setActiveDialog('csv') },
+        { icon: 'trash', title: 'ถังขยะ', subtitle: 'เก็บรายการที่ลบไว้ 30 วัน', count: trashedCount, tone: 'tools', onClick: () => setActiveDialog('trash') }
+      ]
+    },
+    ...(isAdmin ? [{
+      title: 'ข้อมูลและสำรอง',
+      className: 'settings-group-backup',
+      rows: [
+        { icon: 'backup', title: 'สำรอง/กู้คืนข้อมูล', subtitle: 'ดาวน์โหลดหรือกู้คืนข้อมูลระบบ', tone: 'backup', onClick: () => setActiveDialog('backup') }
+      ]
+    }] : []),
+  ]
+
+  const shopFields = [['name', 'ชื่อร้าน'], ['phone', 'โทรศัพท์'], ['email', 'อีเมล'], ['taxId', 'เลขผู้เสียภาษี'], ['bankName', 'ธนาคาร'], ['bankAccountName', 'ชื่อบัญชี'], ['bankAccountNumber', 'เลขที่บัญชี']]
+  const addressFields = [['houseNo', 'บ้านเลขที่'], ['moo', 'หมู่'], ['soi', 'ซอย'], ['road', 'ถนน'], ['subdistrict', 'ตำบล/แขวง'], ['district', 'อำเภอ/เขต'], ['province', 'จังหวัด'], ['postalCode', 'รหัสไปรษณีย์']]
 
   return (
-    <div className="space-y-6 max-w-4xl pb-12">
-      <div>
-        <h2 className="text-xl font-bold text-slate-800 mb-4">ตั้งค่า</h2>
+    <div className="settings-page">
+      <header className="settings-page-head">
+        <h2>ตั้งค่า</h2>
+        <span className={`settings-role-chip settings-role-${profile?.role || 'guest'}`}>
+          {roleLabels[profile?.role] || 'ดูอย่างเดียว'}
+        </span>
+      </header>
+
+      <div className="settings-groups">
+        {groups.map((group) => (
+          <SettingsGroup key={group.title} title={group.title} className={group.className}>
+            {group.rows.map((row) => <SettingRow key={row.title} {...row} />)}
+          </SettingsGroup>
+        ))}
+        {isAdmin && (
+          <section className="settings-group settings-group-danger settings-danger-fold">
+            <button
+              className="settings-danger-toggle"
+              type="button"
+              aria-expanded={dangerOpen}
+              onClick={() => setDangerOpen((open) => !open)}
+            >
+              <span>โซนอันตราย</span><span aria-hidden="true">{dangerOpen ? '−' : '+'}</span>
+            </button>
+            {dangerOpen && <div className="settings-group-rows">
+              <SettingRow icon="clean" title="เคลียร์สินค้าชื่อซ้ำ" subtitle={`พบ ${duplicateGroups.length} กลุ่มที่ชื่อซ้ำ`} count={duplicateGroups.length} tone="danger" onClick={() => { setDangerMessage(''); setActiveDialog('duplicates') }} />
+              <SettingRow icon="delete" title="ลบสินค้าทั้งหมด" subtitle={`${activeProducts.length} รายการที่ยังใช้งานอยู่`} count={activeProducts.length} tone="danger" onClick={() => { setDeletePhrase(''); setDangerMessage(''); setActiveDialog('deleteAll') }} />
+            </div>}
+          </section>
+        )}
+        {infoDialog === 'price' && activeDialog === 'price' && (
+          <PopupLayer title="เกี่ยวกับการปรับราคา" description="รายละเอียดการคำนวณราคาเป็นชุด" onClose={() => setInfoDialog('')} className="settings-popup">
+            <p className="muted small">การปรับราคาอ้างอิงลำดับ Step หน่วยในข้อมูลสินค้า และไม่บันทึกลงประวัติราคารายสินค้า หน่วยที่เลือกจะเพิ่ม Step ใหม่เมื่อเลือกตั้งราคาใหม่ หรืออัปเดต Step ชื่อเดียวกัน</p>
+          </PopupLayer>
+        )}
+        {infoDialog === 'images' && activeDialog === 'images' && (
+          <PopupLayer title="เกี่ยวกับการจัดการรูปภาพ" description="เพิ่มรูปให้สินค้าหลายรายการในครั้งเดียว" onClose={() => setInfoDialog('')} className="settings-popup">
+            <p className="muted small">เลือกรูปภาพหลายไฟล์ ระบบจับคู่รูปกับสินค้าให้ตรวจสอบก่อนบันทึก และยังสามารถเลือกยกเว้นสินค้าบางรายการได้</p>
+          </PopupLayer>
+        )}
       </div>
 
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-        <h3 className="text-lg font-bold text-slate-800 mb-2">รายละเอียดร้านสำหรับหัวเอกสาร</h3>
-        <p className="text-sm text-slate-500 mb-4">จัดการรายละเอียดร้านค้าแบบสากลของไทยผ่าน Popup เพื่อแยกข้อมูลที่อยู่ให้ชัดเจนและสะดวกต่อการพิมพ์เอกสาร</p>
-        <button
-          type="button"
-          onClick={() => setShowShopModal(true)}
-          className="px-4 py-2 bg-slate-800 text-white rounded-lg font-medium text-sm"
-          disabled={!canEdit}
+      {activeDialog === 'units' && <UnitsManager units={units} onClose={() => setActiveDialog('')} />}
+      {activeDialog === 'categories' && <CategoriesManager categories={categories} onClose={() => setActiveDialog('')} />}
+      {activeDialog === 'trash' && <TrashBin onClose={() => setActiveDialog('')} openInitially />}
+
+      {activeDialog === 'shop' && (
+        <PopupLayer
+          title="ข้อมูลหัวเอกสาร"
+          description="ข้อมูลร้านที่จะแสดงบนหัวเอกสาร"
+          onClose={() => setActiveDialog('')}
+          className="settings-popup"
+          footer={<><button type="button" className="btn btn-secondary" onClick={() => setActiveDialog('')}>ยกเลิก</button><button type="button" className="btn btn-primary" onClick={saveShopDetails} disabled={!canEdit || shopBusy}>{shopBusy ? 'กำลังบันทึก...' : 'บันทึกข้อมูลร้าน'}</button></>}
         >
-          ✏️ ป้อนข้อมูลร้านค้า
-        </button>
-        {shopMessage && <p className="text-sm text-green-600 mt-2">{shopMessage}</p>}
-        {shopSaveError && <p className="text-sm text-red-600 mt-2">{shopSaveError}</p>}
-      </div>
-
-      {/* 1. ลิงก์แชร์ราคาให้ลูกค้า */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-        <h3 className="text-lg font-bold text-slate-800 mb-2">ลิงก์แชร์ราคาให้ลูกค้า</h3>
-        <p className="text-sm text-slate-500 mb-4">
-          ลูกค้าเปิดลิงก์นี้ดูราคาได้เลย ไม่ต้องใส่ PIN — จะเห็นเฉพาะสินค้าที่ติ๊ก "แสดงในลิงก์แชร์ราคาให้ลูกค้า" ไว้ตอนเพิ่ม/แก้ไขสินค้าเท่านั้น
-        </p>
-        <button
-          onClick={copyLink}
-          className="flex items-center px-4 py-2 bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200 transition-colors font-medium text-sm"
-        >
-          <span className="mr-2">🔗</span>
-          {copied ? 'คัดลอกแล้ว!' : 'คัดลอกลิงก์แชร์'}
-        </button>
-      </div>
-
-      {/* 2. หน่วยที่ตั้งไว้ล่วงหน้า (ปุ่มเปิด Pop-up) */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-        <h3 className="text-lg font-bold text-slate-800 mb-2">🏷️ หน่วยที่ตั้งไว้ล่วงหน้า</h3>
-        <p className="text-sm text-slate-500 mb-4">
-          มีหน่วยนับใช้งานจริง {units?.length || 0} รายการ
-        </p>
-        <button
-          onClick={() => setShowUnitModal(true)}
-          className="px-4 py-2 bg-slate-100 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-200 font-medium text-sm shadow-sm"
-        >
-          ⚙️ จัดการหน่วยนับ ({units?.length || 0})
-        </button>
-      </div>
-
-      {/* 3. หมวดหมู่สินค้า (ปุ่มเปิด Pop-up) */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-        <h3 className="text-lg font-bold text-slate-800 mb-2">📁 หมวดหมู่สินค้า</h3>
-        <p className="text-sm text-slate-500 mb-4">
-          มีหมวดหมู่ทั้งหมด {uniqueCategoryCount(categories)} รายการ
-        </p>
-        <button
-          onClick={() => setShowCategoryModal(true)}
-          className="px-4 py-2 bg-slate-100 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-200 font-medium text-sm shadow-sm"
-        >
-          ⚙️ จัดการหมวดหมู่ ({uniqueCategoryCount(categories)})
-        </button>
-      </div>
-
-      {/* 4. นำเข้า / ส่งออกสินค้า */}
-      <CsvTools units={units} categories={categories} />
-
-      {/* 5. ปรับราคาแบบแผง */}
-      <BulkPriceTool categories={categories} units={units} products={products} onProductsChange={onProductsChange} />
-
-      {/* 5.1. อัปโหลดรูปภาพสินค้าแบบหลายรายการ */}
-      <BulkImageUploadTool categories={categories} products={products} />
-
-      {/* 6. ถังขยะ */}
-      <TrashBin />
-
-      {/* 7. สำรอง / กู้คืนข้อมูล */}
-      <BackupTools />
-
-      {/* Admin Zone: เคลียร์สินค้าชื่อซ้ำ */}
-      {isAdmin && (
-        <div className="pt-4">
-          <button
-            onClick={handleCleanDuplicateProducts}
-            className="px-4 py-2 bg-amber-500 text-white rounded-xl hover:bg-amber-600 transition-colors text-sm font-medium shadow-sm"
-          >
-            🧹 เคลียร์สินค้าชื่อซ้ำในระบบ
-          </button>
-          <button
-            onClick={handleDeleteAllProducts}
-            disabled={deletingAll}
-            className="ml-2 px-4 py-2 bg-red-100 text-red-700 rounded-xl hover:bg-red-200 transition-colors text-sm font-medium shadow-sm disabled:opacity-50"
-          >
-            {deletingAll ? 'กำลังย้ายไปถังขยะ...' : 'ลบสินค้าทั้งหมด'}
-          </button>
-          {deleteAllMessage && <p className="text-sm text-slate-500 mt-2">{deleteAllMessage}</p>}
-        </div>
-      )}
-
-      {/* ====== พื้นที่แสดงผล Pop-up (Modals) ====== */}
-      {showUnitModal && (
-        <UnitsManager
-          units={units}
-          onClose={() => setShowUnitModal(false)}
-        />
-      )}
-
-      {showCategoryModal && (
-        <CategoriesManager
-          categories={categories}
-          onClose={() => setShowCategoryModal(false)}
-        />
-      )}
-
-      {showShopModal && (
-        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowShopModal(false) }}>
-          <div className="modal-card settings-manager" role="dialog" aria-modal="true" aria-labelledby="shop-details-title">
-            <div className="page-head settings-manager-head">
-              <div>
-                <span className="eyebrow">รายละเอียดร้าน</span>
-                <h2 id="shop-details-title">ข้อมูลร้านค้า</h2>
-              </div>
-              <button className="icon-btn" type="button" onClick={() => setShowShopModal(false)} aria-label="ปิด">✕</button>
-            </div>
-
-            <div className="stack">
-              {[['name', 'ชื่อร้าน'], ['phone', 'โทรศัพท์'], ['email', 'อีเมล'], ['taxId', 'เลขผู้เสียภาษี'], ['bankAccountName', 'ชื่อบัญชี'], ['bankAccountNumber', 'เลขที่บัญชี']].map(([key, label]) => (
-                <label className="field" key={key}>
-                  <span>{label}</span>
-                  <input className="search-input" value={shopDetails[key] || ''} onChange={(event) => setShopDetails({ ...shopDetails, [key]: event.target.value })} />
-                </label>
-              ))}
-
-              <div className="field-row">
-                <label className="field"><span>บ้านเลขที่</span><input className="search-input" value={shopDetails.houseNo || ''} onChange={(event) => setShopDetails({ ...shopDetails, houseNo: event.target.value })} /></label>
-                <label className="field"><span>หมู่</span><input className="search-input" value={shopDetails.moo || ''} onChange={(event) => setShopDetails({ ...shopDetails, moo: event.target.value })} /></label>
-              </div>
-
-              <div className="field-row">
-                <label className="field"><span>ซอย</span><input className="search-input" value={shopDetails.soi || ''} onChange={(event) => setShopDetails({ ...shopDetails, soi: event.target.value })} /></label>
-                <label className="field"><span>ถนน</span><input className="search-input" value={shopDetails.road || ''} onChange={(event) => setShopDetails({ ...shopDetails, road: event.target.value })} /></label>
-              </div>
-
-              <div className="field-row">
-                <label className="field"><span>ตำบล/แขวง</span><input className="search-input" value={shopDetails.subdistrict || ''} onChange={(event) => setShopDetails({ ...shopDetails, subdistrict: event.target.value })} /></label>
-                <label className="field"><span>อำเภอ/เขต</span><input className="search-input" value={shopDetails.district || ''} onChange={(event) => setShopDetails({ ...shopDetails, district: event.target.value })} /></label>
-              </div>
-
-              <div className="field-row">
-                <label className="field"><span>จังหวัด</span><input className="search-input" value={shopDetails.province || ''} onChange={(event) => setShopDetails({ ...shopDetails, province: event.target.value })} /></label>
-                <label className="field"><span>รหัสไปรษณีย์</span><input className="search-input" value={shopDetails.postalCode || ''} onChange={(event) => setShopDetails({ ...shopDetails, postalCode: event.target.value })} /></label>
-              </div>
-
-              <div className="form-actions">
-                <button type="button" className="btn btn-ghost" onClick={() => setShowShopModal(false)}>ยกเลิก</button>
-                <button type="button" className="btn btn-primary" onClick={async () => {
-                  await saveShopDetails();
-                  setShowShopModal(false);
-                }} disabled={!canEdit}>บันทึกข้อมูลร้าน</button>
-              </div>
-            </div>
+          <div className="settings-form-grid">
+            {shopFields.map(([key, label]) => <label className="field" key={key}><span>{label}</span><input className="search-input" value={shopDetails[key] || ''} onChange={(event) => setShopDetails({ ...shopDetails, [key]: event.target.value })} disabled={!canEdit} /></label>)}
+            {addressFields.map(([key, label]) => <label className="field" key={key}><span>{label}</span><input className="search-input" value={shopDetails[key] || ''} onChange={(event) => setShopDetails({ ...shopDetails, [key]: event.target.value })} disabled={!canEdit} /></label>)}
           </div>
+          {shopError && <p className="error-text" role="alert">{shopError}</p>}
+          {!canEdit && <p className="muted small">บัญชีนี้ดูข้อมูลได้ แต่ไม่มีสิทธิ์แก้ไข</p>}
+        </PopupLayer>
+      )}
+      {activeDialog === 'promptpay' && isAdmin && (
+        <PopupLayer
+          title="บัญชีธนาคาร"
+          description="ข้อมูลบัญชีธนาคารและ PromptPay ที่ผูกไว้สำหรับสร้าง QR รับเงิน"
+          onClose={() => setActiveDialog('')}
+          className="settings-popup"
+          footer={<><button type="button" className="btn btn-secondary" onClick={() => setActiveDialog('')}>ยกเลิก</button><button type="button" className="btn btn-primary" onClick={savePromptPay} disabled={shopBusy}>{shopBusy ? 'กำลังบันทึก...' : 'บันทึกบัญชีธนาคาร'}</button></>}
+        >
+          <PromptPayAccountsEditor
+            accounts={promptPayDraft.accounts}
+            defaultId={promptPayDraft.defaultId}
+            onInfo={() => setInfoDialog('promptpay')}
+            onTest={(account) => setPromptPayTest(account)}
+            onChange={setPromptPayDraft}
+          />
+          {shopError && <p className="error-text" role="alert">{shopError}</p>}
+        </PopupLayer>
+      )}
+      {infoDialog === 'promptpay' && <PopupLayer title="เกี่ยวกับบัญชีธนาคารและ QR" description="ต้องกรอกอะไร และข้อมูลถูกใช้อย่างไร" onClose={() => setInfoDialog('')} className="settings-popup">
+        <div className="stack">
+          <p className="small"><strong>ต้องกรอก:</strong> ชื่อเรียกบัญชีและหมายเลข PromptPay ที่ผูกกับบัญชีธนาคาร ส่วนชื่อธนาคาร เลขบัญชี และชื่อบัญชีใช้แสดงให้ลูกค้าและไม่บังคับ</p>
+          <p className="small"><strong>หมายเลขสำหรับ QR:</strong> ต้องเป็นเบอร์มือถือ 10 หลักขึ้นต้น 0, เลขผู้เสียภาษี/ประชาชน 13 หลัก หรือ e-Wallet 15 หลักที่ผูกกับบัญชีธนาคาร เลขบัญชีธนาคารอย่างเดียวไม่สามารถสร้าง PromptPay QR ที่แอปธนาคารสแกนโอนได้</p>
+          <p className="small"><strong>การเลือกบัญชี:</strong> เพิ่มได้หลายบัญชี ติ๊กบัญชีค่าเริ่มต้น และเปลี่ยนบัญชีได้ในหน้าต่าง QR รับเงินทุกครั้ง</p>
+          <p className="muted small">หมายเลขถูกฝังใน QR และถอดอ่านได้ จึงแนะนำเบอร์ร้านหรือเลขผู้เสียภาษีนิติบุคคล มากกว่าเลขบัตรประชาชนส่วนตัว ข้อมูลร้านเก็บใน settings/shop ซึ่งผู้ใช้ที่มี session ทุกบทบาทอ่านได้ตาม Firestore rules ส่วนการเขียนทำได้เฉพาะ editor และ admin</p>
         </div>
+      </PopupLayer>}
+      {promptPayTest && <PromptPayQrPopup shop={{ ...shopDetails, promptPayAccounts: [promptPayTest], promptPayDefaultId: promptPayTest.id }} total={1} documentKind="quote" canEdit={false} onClose={() => setPromptPayTest(null)} onConfirmPayment={async () => {}} />}
+
+      {activeDialog === 'share' && (
+        <PopupLayer title="ลิงก์แชร์ราคาให้ลูกค้า" description="ลูกค้าเปิดดูรายการที่แชร์ได้โดยไม่ต้องใส่ PIN" onClose={() => setActiveDialog('')} className="settings-popup">
+          <label className="field"><span>ลิงก์สำหรับแชร์</span><input className="search-input" value={shareUrl} readOnly /></label>
+          <div className="settings-dialog-actions">
+            <button type="button" className="btn btn-primary" onClick={copyLink}><Icon name="copy" />{copied ? 'คัดลอกแล้ว ✓' : 'คัดลอกลิงก์'}</button>
+            <a className="btn btn-secondary" href={`${window.location.pathname}?share=1`} target="_blank" rel="noreferrer">เปิดดูตัวอย่าง</a>
+          </div>
+          {shopError && <p className="error-text" role="alert">{shopError}</p>}
+        </PopupLayer>
+      )}
+
+      {activeDialog === 'price' && (
+        <PopupLayer title="ปรับราคาหลายรายการ" description="ปรับราคาในชุดตามหมวดหมู่หรือสินค้าที่เลือก" onClose={() => setActiveDialog('')} className="settings-popup settings-popup-wide">
+          <BulkPriceTool categories={categories} units={units} products={products} onProductsChange={onProductsChange} embedded />
+          <div className="settings-tool-info"><span>ปรับราคาสินค้าเป็นชุดโดยไม่บันทึกประวัติรายสินค้า</span><button type="button" className="btn btn-ghost btn-sm" onClick={() => setInfoDialog('price')} aria-label="ข้อมูลเพิ่มเติมเกี่ยวกับการปรับราคา"><Icon name="info" /> ข้อมูล</button></div>
+        </PopupLayer>
+      )}
+      {activeDialog === 'images' && (
+        <PopupLayer title="จัดการรูปภาพหลายรายการ" description="เลือกและจับคู่ไฟล์รูปภาพให้สินค้าหลายรายการ" onClose={() => setActiveDialog('')} className="settings-popup settings-popup-wide">
+          <BulkImageUploadTool categories={categories} products={products} embedded />
+          <div className="settings-tool-info"><span>เลือกไฟล์หลายภาพแล้วตรวจสอบการจับคู่ก่อนบันทึก</span><button type="button" className="btn btn-ghost btn-sm" onClick={() => setInfoDialog('images')} aria-label="ข้อมูลเพิ่มเติมเกี่ยวกับการจัดการรูปภาพ"><Icon name="info" /> ข้อมูล</button></div>
+        </PopupLayer>
+      )}
+      {activeDialog === 'csv' && (
+        <PopupLayer title="นำเข้า/ส่งออก Excel-CSV" description="ดาวน์โหลดข้อมูลสินค้า หรือเลือกไฟล์เพื่อนำเข้า" onClose={() => setActiveDialog('')} className="settings-popup settings-popup-wide">
+          <CsvTools units={units} categories={categories} />
+          <details className="settings-info-details">
+            <summary>รูปแบบไฟล์ที่รองรับ</summary>
+            <p>รองรับ .xlsx, .xls และ .csv ใช้หัวคอลัมน์ภาษาไทยหรืออังกฤษได้ มีหลาย Step/หน่วยราคาและหลายเบอร์ต่อสินค้า ระบบตรวจจับคอลัมน์และแสดงตัวอย่างก่อนนำเข้า หมวดหมู่และหน่วยใหม่ในไฟล์จะเพิ่มเข้ารายการให้อัตโนมัติ</p>
+          </details>
+        </PopupLayer>
+      )}
+      {activeDialog === 'backup' && isAdmin && (
+        <PopupLayer title="สำรอง/กู้คืนข้อมูล" description="สำรองสินค้า หน่วยนับ หมวดหมู่ และต้นทุนเป็นไฟล์ JSON" onClose={() => setActiveDialog('')} className="settings-popup">
+          <BackupTools embedded />
+        </PopupLayer>
+      )}
+
+      {activeDialog === 'duplicates' && isAdmin && (
+        <PopupLayer title="เคลียร์สินค้าชื่อซ้ำ" description="ตัวแรกของแต่ละชื่อจะเก็บไว้ ส่วนรายการซ้ำจะย้ายไปถังขยะ" onClose={() => setActiveDialog('')} className="settings-popup">
+          <div className="settings-danger-summary">
+            <strong>{duplicateGroups.length} กลุ่มชื่อซ้ำ</strong>
+            <span>{duplicateGroups.reduce((sum, group) => sum + group.length - 1, 0)} รายการที่จะย้ายไปถังขยะ</span>
+          </div>
+          <div className="settings-duplicate-preview">
+            {duplicatePreview.length ? duplicatePreview.map(({ keep, move }) => (
+              <div className="settings-duplicate-row" key={keep.id}>
+                <strong>{keep.name}</strong>
+                <span>เก็บ: {keep.name} · ย้าย: {move.map((product) => product.name).join(', ')}</span>
+              </div>
+            )) : <p className="muted small">ไม่พบสินค้าชื่อซ้ำในข้อมูลที่โหลดอยู่</p>}
+            {duplicateGroups.length > 10 && <p className="muted small">แสดง 10 กลุ่มแรก จากทั้งหมด {duplicateGroups.length} กลุ่ม</p>}
+          </div>
+          {dangerMessage && <p className="settings-inline-status" role="status">{dangerMessage}</p>}
+          <button className="btn btn-danger-soft" type="button" onClick={cleanDuplicates} disabled={!duplicateGroups.length || cleaningDuplicates}>
+            {cleaningDuplicates ? 'กำลังดำเนินการ...' : 'ย้ายรายการซ้ำไปถังขยะ'}
+          </button>
+        </PopupLayer>
+      )}
+
+      {activeDialog === 'deleteAll' && isAdmin && (
+        <PopupLayer title="ลบสินค้าทั้งหมด" description={`สินค้า ${activeProducts.length} รายการจะถูกย้ายไปถังขยะและกู้คืนได้`} onClose={() => !deletingAll && setActiveDialog('')} className="settings-popup">
+          <p className="settings-danger-warning">การดำเนินการนี้จะซ่อนสินค้าทั้งหมดจากหน้ารายการ แต่ยังสามารถกู้คืนได้จากถังขยะ</p>
+          <label className="field"><span>พิมพ์ “ลบทั้งหมด” เพื่อยืนยัน</span><input className="search-input" value={deletePhrase} onChange={(event) => setDeletePhrase(event.target.value)} autoComplete="off" data-autofocus /></label>
+          {dangerMessage && <p className="settings-inline-status" role="status">{dangerMessage}</p>}
+          <button className="btn btn-danger" type="button" onClick={deleteAllProducts} disabled={deletingAll || deletePhrase.trim() !== 'ลบทั้งหมด'}>
+            {deletingAll ? 'กำลังย้ายไปถังขยะ...' : `ย้ายสินค้า ${activeProducts.length} รายการไปถังขยะ`}
+          </button>
+        </PopupLayer>
       )}
     </div>
-  );
+  )
 }

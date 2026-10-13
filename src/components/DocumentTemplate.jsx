@@ -1,5 +1,24 @@
 import { formatBaht } from '../utils/format'
+import { useEffect, useState } from 'react'
 import { useShopSettings } from '../utils/shopSettings'
+import { promptPayPayload, resolvePromptPayAccount } from '../utils/promptPay'
+
+function usePromptPayQr(enabled, shop, amount) {
+  const [qr, setQr] = useState('')
+  const account = enabled ? resolvePromptPayAccount(shop) : null
+  const id = account?.promptPayId || ''
+  const value = Math.round((Number(amount) || 0) * 100) / 100
+  useEffect(() => {
+    let cancelled = false
+    if (!id || value <= 0) { setQr(''); return undefined }
+    import('qrcode').then((module) => {
+      const QRCode = module.default || module
+      return QRCode.toDataURL(promptPayPayload(id, value), { errorCorrectionLevel: 'M', margin: 4, width: 240, color: { dark: '#16171f', light: '#ffffff' } })
+    }).then((url) => { if (!cancelled) setQr(url) }).catch(() => { if (!cancelled) setQr('') })
+    return () => { cancelled = true }
+  }, [id, value])
+  return { qr, account }
+}
 
 const typeLabels = {
   order: 'Invoice / ใบแจ้งหนี้',
@@ -25,6 +44,9 @@ export default function DocumentTemplate({ document, profile, type, pageIndex = 
   const resolvedType = type || document?.type
   const title = typeLabels[resolvedType] || 'Document / เอกสาร'
   const isReceiptStyle = resolvedType === 'receipt' || resolvedType === 'sale'
+  const { qr: promptPayQr, account: promptPayAccount } = usePromptPayQr(Boolean(document?.includePromptPayQr) && !isReceiptStyle, shop, grandTotal)
+  const bankAccountName = promptPayAccount?.accountName || promptPayAccount?.bankAccountName || shop.bankAccountName
+  const bankAccountNumber = promptPayAccount?.bankAccountNumber || shop.bankAccountNumber
 
   return (
     <article className={`document-template${isReceiptStyle ? ' receipt-document-template' : ''}${totalPages > 1 ? ' multi-page-document' : ''}`} aria-label={`${title} ${totalPages > 1 ? `หน้า ${pageIndex + 1}` : ''}`}>
@@ -105,15 +127,15 @@ export default function DocumentTemplate({ document, profile, type, pageIndex = 
           </thead>
           <tbody>
             {items.length ? items.map((item, index) => {
-              const baseUnitsPerUnit = Number(item.baseUnitsPerUnit || 1)
-              const rawUnitPrice = Number(item.baseUnitPrice ?? item.unitPrice ?? (Number(item.price) / baseUnitsPerUnit)) || 0
-              const unitPrice = rawUnitPrice
-              const lineTotal = Number(item.price) * (Number(item.qty) || 0)
+              const piecesPerUnit = Number(item.piecesPerUnit || item.baseUnitsPerUnit || 1)
+              const perPiece = Number(item.baseUnitPrice ?? item.unitPrice ?? (Number(item.price) / piecesPerUnit)) || 0
+              const unitPrice = Number(item.price) || 0
+              const lineTotal = Math.round(unitPrice * (Number(item.qty) || 0) * 100) / 100
               const unitLabel = item.unitName || item.baseUnitName || 'หน่วย'
               return (
                 <tr key={`${item.key || item.productId || item.name}-${index}`}>
                   <td className="center">{index + 1}</td>
-                  <td className="document-item-name">{item.name || item.productName || '-'}{item.variantLabel ? ` (${item.variantLabel})` : ''}</td>
+                  <td className="document-item-name">{item.name || item.productName || '-'}{item.variantLabel ? ` (${item.variantLabel})` :                   ''}{piecesPerUnit > 1 && <small style={{ display: 'block', opacity: 0.7 }}>฿{formatBaht(perPiece)} / {item.baseUnitName || 'หน่วยย่อย'}</small>}</td>
                   <td className="number">{item.qty || 0}</td>
                   <td className="number">{formatBaht(unitPrice)}</td>
                   <td className="number">{unitLabel}</td>
@@ -127,7 +149,7 @@ export default function DocumentTemplate({ document, profile, type, pageIndex = 
 
       <div className="document-footer-lock">
         <section className="document-summary-grid">
-          <div className="document-notes"><h2>หมายเหตุ</h2><p>{document?.note || '-'}</p><p>* สินค้าบางรายการอาจยังไม่รวมภาษีมูลค่าเพิ่ม</p><h2>เงื่อนไข / ช่องทางการชำระเงิน</h2><p>{document?.paymentTerms || `โอนเข้าบัญชี ${shop.name}`}</p><p>ชื่อบัญชี: {shop.bankAccountName || '____________________'}</p><p>เลขที่บัญชี: {shop.bankAccountNumber || '____________________'}</p></div>
+          <div className="document-notes"><h2>หมายเหตุ</h2><p>{document?.note || '-'}</p><p>* สินค้าบางรายการอาจยังไม่รวมภาษีมูลค่าเพิ่ม</p><h2>เงื่อนไข / ช่องทางการชำระเงิน</h2><p>{document?.paymentTerms || `โอนเข้าบัญชี ${shop.name}`}</p><p>ธนาคาร: {promptPayAccount?.bankName || shop.bankName || '____________________'}</p><p>ชื่อบัญชี: {bankAccountName || '____________________'}</p><p>เลขที่บัญชี: {bankAccountNumber || '____________________'}</p>{promptPayQr && <div className="document-promptpay-qr"><img src={promptPayQr} alt="QR พร้อมเพย์" /><div><b>สแกนจ่ายด้วยพร้อมเพย์</b><span>{promptPayAccount?.accountName || shop.name}</span><span>ยอด {formatBaht(grandTotal)} บาท</span></div></div>}</div>
           <div className="document-totals"><p><span>ราคารวม</span><b>{formatBaht(subtotal)}</b></p><p><span>ภาษีมูลค่าเพิ่ม (7%)</span><b>{formatBaht(tax)}</b></p><p><span>ส่วนลด</span><b>- {formatBaht(discount)}</b></p><p className="grand-total"><span>ยอดรวมสุทธิ</span><b>{formatBaht(grandTotal)}</b></p><p className="amount-words"><b>จำนวนเงินตัวอักษร:</b> {document?.amountInWords || '-'}</p></div>
         </section>
 

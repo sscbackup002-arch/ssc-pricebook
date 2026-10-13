@@ -1,11 +1,25 @@
 {
-  "short_name": "PriceBook",
-  "name": "ระบบจัดการสินค้าราคาช่าง",
+  "short_name": "SSC Product",
+  "name": "SSC Product",
+  "description": "ระบบรวมราคาสินค้าและหน่วยสินค้าภายในร้าน",
   "icons": [
     {
-      "src": "favicon.svg",
-      "sizes": "192x192 512x512",
-      "type": "image/svg+xml"
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "start_url": "/",

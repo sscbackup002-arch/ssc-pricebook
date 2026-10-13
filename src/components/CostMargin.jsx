@@ -1,7 +1,31 @@
 import { useEffect, useState } from 'react'
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '../firebase'
-import { formatBaht, pricePerBaseUnit } from '../utils/format'
+import { formatBaht } from '../utils/format'
+import { round2, tierPricing } from '../utils/tierPricing'
+
+// Margin of every price step against a per-base-unit cost
+export function CostStepMargins({ levels, cost }) {
+  if (!(cost > 0) || !levels?.length) return null
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      {levels.map((l) => {
+        const { perBase, baseUnitsPerUnit } = tierPricing(l, levels)
+        if (perBase <= 0) return null
+        const margin = ((perBase - cost) / perBase) * 100
+        const profitPerUnit = round2((perBase - cost) * baseUnitsPerUnit)
+        return (
+          <div key={l.id} className="calc-line">
+            <span>กำไรต่อ {l.unitName}</span>
+            <span className={margin < 0 ? 'margin-negative' : 'margin-positive'}>
+              {margin.toFixed(1)}% (฿{formatBaht(profitPerUnit)})
+            </span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
 
 export default function CostMargin({ productId, levels }) {
   const [cost, setCost] = useState('')
@@ -55,23 +79,7 @@ export default function CostMargin({ productId, levels }) {
         </button>
       </form>
 
-      {saved !== null && saved > 0 && (
-        <div className="stack" style={{ gap: 6 }}>
-          {levels.map((l) => {
-            const perBase = pricePerBaseUnit(l, levels)
-            if (perBase === null || perBase <= 0) return null
-            const margin = ((perBase - saved) / perBase) * 100
-            return (
-              <div key={l.id} className="calc-line">
-                <span>กำไรต่อ {l.unitName}</span>
-                <span className={margin < 0 ? 'margin-negative' : 'margin-positive'}>
-                  {margin.toFixed(1)}% (฿{formatBaht(perBase - saved)})
-                </span>
-              </div>
-            )
-          })}
-        </div>
-      )}
+      <CostStepMargins levels={levels} cost={saved} />
       <p className="hint small">ข้อมูลต้นทุนนี้เห็นเฉพาะแอดมิน/คนปรับราคาเท่านั้น ถูกล็อกไว้ระดับฐานข้อมูล</p>
     </div>
   )

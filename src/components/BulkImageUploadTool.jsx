@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { doc, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import { compressImageFile } from '../utils/image'
+import PopupLayer from './PopupLayer'
 
 function readFilesAsDataUrls(files) {
   return Promise.all(
@@ -15,8 +16,8 @@ function readFilesAsDataUrls(files) {
   )
 }
 
-export default function BulkImageUploadTool({ categories = [], products = [] }) {
-  const [isOpen, setIsOpen] = useState(false)
+export default function BulkImageUploadTool({ categories = [], products = [], embedded = false }) {
+  const [isOpen, setIsOpen] = useState(embedded)
   const [mainCategory, setMainCategory] = useState('')
   const [subCategory, setSubCategory] = useState('')
   const [busy, setBusy] = useState(false)
@@ -136,22 +137,22 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
 
   return (
     <div className="bulk-image-tool">
-      <div className="bulk-image-header">
+      {!embedded && <div className="bulk-image-header">
         <h3>🖼️ จัดการรูปภาพสินค้าแบบหลายรายการ</h3>
         <button type="button" className="btn btn-ghost" onClick={() => setIsOpen((value) => !value)}>
           {isOpen ? 'ซ่อน Popup' : 'เปิด Popup'}
         </button>
-      </div>
+      </div>}
 
       {isOpen && (
-        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setIsOpen(false)}>
-          <div className="modal-card settings-manager" role="dialog" aria-modal="true">
+        <div className={embedded ? 'settings-tool-embedded' : 'modal-backdrop'} onMouseDown={(event) => !embedded && event.target === event.currentTarget && setIsOpen(false)}>
+          <div className={embedded ? 'stack' : 'modal-card settings-manager'} role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : 'true'}>
             <div className="page-head settings-manager-head">
-              <div>
+              {!embedded && <div>
                 <span className="eyebrow">Bulk image upload</span>
                 <h2>อัปโหลดและจับคู่รูปภาพสินค้า</h2>
-              </div>
-              <button className="icon-btn" type="button" onClick={() => setIsOpen(false)} aria-label="ปิด">✕</button>
+              </div>}
+              {!embedded && <button className="icon-btn" type="button" onClick={() => setIsOpen(false)} aria-label="ปิด">✕</button>}
             </div>
 
             <div className="stack">
@@ -195,6 +196,7 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
               <label className="field">
                 <span>เลือกไฟล์รูปภาพหลายรายการ (มากกว่า 100 ได้)</span>
                 <input
+                  className="settings-file-input"
                   type="file"
                   multiple
                   accept="image/*"
@@ -216,7 +218,7 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
               {message && <p className="muted small">{message}</p>}
 
               <div className="form-actions">
-                <button type="button" className="btn btn-ghost" onClick={() => setIsOpen(false)}>ปิด</button>
+                {!embedded && <button type="button" className="btn btn-ghost" onClick={() => setIsOpen(false)}>ปิด</button>}
                 <button type="button" className="btn btn-primary" onClick={handleApply} disabled={busy || selectedFiles.length === 0 || !selectedProducts.length}>
                   {busy ? 'กำลังบันทึก...' : 'ยืนยันอัปโหลดภาพ'}
                 </button>
@@ -227,17 +229,13 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
       )}
 
       {reviewOpen && (
-        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setReviewOpen(false)}>
-          <div className="modal-card settings-manager" role="dialog" aria-modal="true">
-            <div className="page-head settings-manager-head">
-              <div>
-                <span className="eyebrow">Review selection</span>
-                <h2>เลือกสินค้าไม่ให้รับรูปภาพ</h2>
-              </div>
-              <button className="icon-btn" type="button" onClick={() => setReviewOpen(false)} aria-label="ปิด">✕</button>
-            </div>
-
-            <div className="stack">
+        <PopupLayer
+          title="เลือกสินค้าที่จะรับรูปภาพ"
+          description="เอาเครื่องหมายออกจากสินค้าที่ไม่ต้องการอัปเดตรูปภาพ"
+          onClose={() => setReviewOpen(false)}
+          className="settings-popup settings-popup-wide"
+          footer={<><button type="button" className="btn btn-secondary" onClick={() => setReviewOpen(false)}>ยกเลิก</button><button type="button" className="btn btn-primary" onClick={() => setReviewOpen(false)}>ยืนยันการเลือก</button></>}
+        >
               <div className="review-toolbar">
                 <input
                   type="search"
@@ -281,17 +279,7 @@ export default function BulkImageUploadTool({ categories = [], products = [] }) 
                 </div>
               )}
 
-              <div className="form-actions">
-                <button type="button" className="btn btn-ghost" onClick={() => setReviewOpen(false)}>
-                  ปิด
-                </button>
-                <button type="button" className="btn btn-primary" onClick={() => setReviewOpen(false)}>
-                  ยืนยันการเลือก
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        </PopupLayer>
       )}
     </div>
   )

@@ -17,35 +17,40 @@ import { formatBaht } from '../utils/format'
 import { useAuth } from '../context/AuthContext'
 import { jsPDF } from 'jspdf'
 import DocumentTemplate from './DocumentTemplate'
+import { tierPricing } from '../utils/tierPricing'
 import { canvasToBlob, captureA4Document, fitCanvasOnA4 } from '../utils/documentExport'
 
 // คืนระดับราคาทั้งหมดของสินค้า (รวมทุกเบอร์/ไซซ์) เพื่อให้เลือกระดับราคาได้หลังเพิ่มเข้าบิลแล้วด้วย
 // สินค้าที่ยังไม่เคยตั้งหน่วย/ราคาไว้เลย จะได้หน่วยกลาง "หน่วย" ราคา 0 แทน เพื่อไม่ให้สั่งซื้อ/รับเข้าสต็อกไม่ได้
+// Order-document tier: price is the total per counting unit (qty x price = line total).
+// baseUnitsPerUnit stays 1 so this page's stock handling is unchanged; the real piece count is piecesPerUnit.
+function buildTier(level, levels, key, variantLabel) {
+  const pricing = tierPricing(level, levels)
+  return {
+    key,
+    unitName: level.unitName || 'หน่วย',
+    price: pricing.total,
+    baseUnitPrice: pricing.perBase,
+    baseUnitName: levels.at(-1)?.unitName || 'หน่วย',
+    piecesPerUnit: pricing.baseUnitsPerUnit,
+    baseUnitsPerUnit: 1,
+    variantLabel
+  }
+}
+
 function productTiers(product) {
   if (product.variants?.length) {
     const tiers = product.variants.flatMap((variant) => {
-      const levels = variant.useOwnPrice ? variant.levels : product.levels
+      const levels = (variant.useOwnPrice ? variant.levels : product.levels) || []
       const variantLabel = [variant.number, variant.size].filter(Boolean).join(' ') || 'ไม่ระบุเบอร์'
-      return (levels || []).map((level, index) => ({
-        key: `${variantLabel}-${level.unitName}-${index}`,
-        unitName: level.unitName || 'หน่วย',
-        price: Number(level.price) || 0,
-        baseUnitsPerUnit: 1,
-        variantLabel
-      }))
+      return levels.map((level, index) => buildTier(level, levels, `${variantLabel}-${level.unitName}-${index}`, variantLabel))
     })
     return tiers.length ? tiers : [{ key: 'default', unitName: 'หน่วย', price: 0, baseUnitsPerUnit: 1, variantLabel: null }]
   }
-  const tiers = (product.levels || []).map((level, index) => ({
-    key: `${level.unitName}-${index}`,
-    unitName: level.unitName || 'หน่วย',
-    price: Number(level.price) || 0,
-    baseUnitsPerUnit: 1,
-    variantLabel: null
-  }))
+  const levels = product.levels || []
+  const tiers = levels.map((level, index) => buildTier(level, levels, `${level.unitName}-${index}`, null))
   return tiers.length ? tiers : [{ key: 'default', unitName: 'หน่วย', price: 0, baseUnitsPerUnit: 1, variantLabel: null }]
 }
-
 function dateTimeInputValue(date = new Date()) {
   const offset = date.getTimezoneOffset() * 60000
   return new Date(date.getTime() - offset).toISOString().slice(0, 16)
@@ -72,6 +77,7 @@ export default function OrderDocumentsPage() {
   const [partyName, setPartyName] = useState(() => localStorage.getItem('pricebook-document-party-name') || '')
   const [partyPhone, setPartyPhone] = useState(() => localStorage.getItem('pricebook-document-party-phone') || '')
   const [note, setNote] = useState(() => localStorage.getItem('pricebook-document-note') || '')
+  const [includeQr, setIncludeQr] = useState(false)
   const [issuedAt, setIssuedAt] = useState(() => localStorage.getItem('pricebook-document-issued-at') || dateTimeInputValue())
   const [documentNumber, setDocumentNumber] = useState('')
   const [items, setItems] = useState(() => {
@@ -209,6 +215,9 @@ export default function OrderDocumentsPage() {
           name: tier.variantLabel ? `${product.name} (${tier.variantLabel})` : product.name,
           unitName: tier.unitName,
           price: tier.price,
+          baseUnitPrice: tier.baseUnitPrice,
+          baseUnitName: tier.baseUnitName,
+          piecesPerUnit: tier.piecesPerUnit,
           qty: 1,
           baseUnitsPerUnit: tier.baseUnitsPerUnit
         }
@@ -228,6 +237,9 @@ export default function OrderDocumentsPage() {
           tierKey: nextTier.key,
           unitName: nextTier.unitName,
           price: nextTier.price,
+          baseUnitPrice: nextTier.baseUnitPrice,
+          baseUnitName: nextTier.baseUnitName,
+          piecesPerUnit: nextTier.piecesPerUnit,
           baseUnitsPerUnit: nextTier.baseUnitsPerUnit,
           name: nextTier.variantLabel ? `${entry.productName} (${nextTier.variantLabel})` : entry.productName
         }
@@ -243,6 +255,7 @@ export default function OrderDocumentsPage() {
     setPartyName('')
     setPartyPhone('')
     setNote('')
+    setIncludeQr(false)
     setIssuedAt(dateTimeInputValue())
     setDocumentNumber('')
     localStorage.removeItem('pricebook-document-items')
@@ -395,6 +408,7 @@ export default function OrderDocumentsPage() {
           partyName: partyName.trim(),
           partyPhone: partyPhone.trim(),
           note: note.trim(),
+          includePromptPayQr: includeQr,
           items,
           total,
           issuedAt,
@@ -451,14 +465,15 @@ export default function OrderDocumentsPage() {
   }
 
   const cancelSale = async (sale) => {
-    if (!canEdit || sale.status === 'cancelled' || !window.confirm(`ยกเลิกบิล ${sale.number || sale.id} และคืนสต็อกหรือไม่?`)) return
+    const isQuote = sale.stockDeducted === false
+    if (!canEdit || sale.status === 'cancelled' || !window.confirm(isQuote ? `ยกเลิกใบเสนอราคา ${sale.number || sale.id} หรือไม่?` : `ยกเลิกบิล ${sale.number || sale.id} และคืนสต็อกหรือไม่?`)) return
     setBusy(true)
     try {
       await runTransaction(db, async (tx) => {
         const saleRef = doc(db, 'sales', sale.id)
         const currentSale = await tx.get(saleRef)
         if (!currentSale.exists() || currentSale.data().status === 'cancelled') throw new Error('บิลถูกยกเลิกไปแล้ว')
-        const stockItems = (currentSale.data().items || []).filter((item) => item.productId && item.baseUnitsPerUnit)
+        const stockItems = currentSale.data().stockDeducted === false ? [] : (currentSale.data().items || []).filter((item) => item.productId && item.baseUnitsPerUnit)
         const refs = stockItems.map((item) => doc(db, 'products', item.productId))
         const snapshots = await Promise.all(refs.map((ref) => tx.get(ref)))
         snapshots.forEach((snapshot, index) => {
@@ -466,7 +481,7 @@ export default function OrderDocumentsPage() {
         })
         tx.update(saleRef, { status: 'cancelled', cancelledAt: serverTimestamp(), cancelledByName: profile?.name || '' })
       })
-      setMessage('ยกเลิกบิลและคืนสต็อกแล้ว')
+      setMessage(isQuote ? 'ยกเลิกใบเสนอราคาแล้ว' : 'ยกเลิกบิลและคืนสต็อกแล้ว')
     } catch (error) {
       setMessage(`ยกเลิกไม่สำเร็จ: ${error.code === 'permission-denied' ? 'สิทธิ์ Firestore ยังไม่อัปเดต กรุณา deploy firestore.rules' : error.message}`)
     } finally {
@@ -566,6 +581,7 @@ export default function OrderDocumentsPage() {
             )
           })}
           <input className="search-input" placeholder="หมายเหตุ" value={note} onChange={(event) => setNote(event.target.value)} />
+          {mode === 'order' && <label className="pos-check"><input type="checkbox" checked={includeQr} onChange={(event) => setIncludeQr(event.target.checked)} /> แนบ QR พร้อมเพย์ในช่องทางชำระเงิน</label>}
           <div className="pos-total-row"><span>รวมทั้งหมด</span><span>฿{formatBaht(total)}</span></div>
           <div className="form-actions"><button className="btn btn-ghost" type="button" onClick={reset}>{editingOrderId ? 'ยกเลิกแก้ไข' : 'ล้าง'}</button><button className="btn btn-primary" type="button" disabled={busy || !items.length || !canEdit} onClick={editingOrderId ? saveEditedOrder : mode === 'order' ? saveOrder : receiveStock}>{busy ? 'กำลังบันทึก...' : editingOrderId ? 'บันทึกการแก้ไข' : mode === 'order' ? 'บันทึกออร์เดอร์' : 'รับสินค้าเข้าสต็อก'}</button></div>
         </div>
@@ -580,11 +596,11 @@ export default function OrderDocumentsPage() {
               <div className="pos-cart-row" key={`${entry.sourceCollection || 'orders'}-${entry.id}`}>
                 <div className="pos-cart-info">
                   <strong>{entry.number || entry.id}</strong>
-                  <span className="muted small">{entry.type === 'sale' ? 'บิลขาย' : entry.type === 'goods_receipt' ? 'ใบรับสินค้า' : 'ใบสั่งซื้อ'} · {entry.partyName || entry.customerName || 'ไม่ระบุ'} · {entry.status} · {formatDocumentDate(entry.issuedAt || entry.createdAt)}</span>
+                  <span className="muted small">{entry.type === 'sale' ? 'บิลขาย' : entry.type === 'goods_receipt' ? 'ใบรับสินค้า' : 'ใบสั่งซื้อ'} · {entry.partyName || entry.customerName || 'ไม่ระบุ'} · {entry.paymentMethod === 'promptpay' ? 'พร้อมเพย์' : entry.status} · {formatDocumentDate(entry.issuedAt || entry.createdAt)}</span>
                 </div>
                 <strong>฿{formatBaht(entry.total)}</strong>
                 <button className="btn btn-ghost" type="button" onClick={() => setPreviewOrder(entry)}>ดู / ส่งออก</button>
-                {canAct && entry.status !== 'cancelled' && entry.type === 'sale' && <button className="btn btn-ghost" type="button" onClick={() => cancelSale(entry)} disabled={busy}>ยกเลิก/คืนสต็อก</button>}
+                {canAct && entry.status !== 'cancelled' && entry.type === 'sale' && <button className="btn btn-ghost" type="button" onClick={() => cancelSale(entry)} disabled={busy}>{entry.stockDeducted === false ? 'ยกเลิก' : 'ยกเลิก/คืนสต็อก'}</button>}
                 {canAct && entry.status !== 'cancelled' && entry.type !== 'sale' && <><button className="btn btn-ghost" type="button" onClick={() => editOrder(entry)}>แก้ไข</button><button className="btn btn-ghost" type="button" onClick={() => cancelOrder(entry)} disabled={busy}>ยกเลิก</button></>}
                 {canDeleteDocument(entry) && (
                   <button className="btn btn-danger" type="button" onClick={() => deleteHistoricalDocument(entry)} disabled={busy}>ลบ</button>

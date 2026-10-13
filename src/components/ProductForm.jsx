@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
 import { db } from '../firebase'
 import UnitTierEditor, { emptyLevel } from './UnitTierEditor'
@@ -15,7 +15,7 @@ function cleanLevelList(levels) {
   }))
 }
 
-export default function ProductForm({ initial, savedUnits, savedCategories, onSubmit, onCancel }) {
+export default function ProductForm({ initial, savedUnits, savedCategories, onSubmit, onCancel, onFormStateChange }) {
   const [code, setCode] = useState(initial?.code || '')
   const [name, setName] = useState(initial?.name || '')
   const [category, setCategory] = useState(initial?.category || '')
@@ -32,6 +32,11 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
   const [lowStockThreshold, setLowStockThreshold] = useState(initial?.lowStockThreshold ?? '')
   const [shareEnabled, setShareEnabled] = useState(initial?.shareEnabled || false)
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    onFormStateChange?.({ saving, onCancel })
+    return () => onFormStateChange?.(null)
+  }, [onCancel, onFormStateChange, saving])
 
   const subCategories = uniqueByName((savedCategories || []).filter((candidate) => {
     if (!candidate.parentCategory) return false
@@ -80,7 +85,7 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
   }
 
   return (
-    <form onSubmit={submit} className="stack form-card">
+    <form id="product-edit-form" onSubmit={submit} className="stack form-card">
       <div className="field-row">
         <label className="field">
           <span>ชื่อสินค้า *</span>
@@ -175,14 +180,6 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
         <span>แสดงในลิงก์แชร์ราคาให้ลูกค้าดู (ไม่ต้องใส่ PIN)</span>
       </label>
 
-      <div className="form-actions">
-        <button type="button" className="btn btn-ghost" onClick={onCancel}>
-          ยกเลิก
-        </button>
-        <button type="submit" className="btn btn-primary" disabled={saving}>
-          {saving ? 'กำลังบันทึก...' : 'บันทึกสินค้า'}
-        </button>
-      </div>
     </form>
   )
 }

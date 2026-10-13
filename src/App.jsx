@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { db } from './firebase'
 import { useAuth } from './context/AuthContext'
+import BrandMark from './components/BrandMark'
 import PinLogin from './components/PinLogin'
 import NavBar from './components/NavBar'
 import ProductList from './components/ProductList'
@@ -27,6 +28,7 @@ const isPublicView =
 export default function App() {
   const { user, profile, logout } = useAuth()
   const [tab, setTab] = useState('products')
+  const [productFormState, setProductFormState] = useState(null)
   const [units, setUnits] = useState([])
   const [categories, setCategories] = useState([])
   const [products, setProducts] = useState([])
@@ -103,11 +105,11 @@ export default function App() {
   const showPinLogin = !isPublicView && !showSplash && !profile
 
   const navItems = [
-    { id: 'products', label: 'สินค้า', icon: '🏷️' },
-    { id: 'pos', label: 'ตะกร้า', icon: '🛒', badge: cart.reduce((sum, item) => sum + item.qty, 0) },
-    { id: 'documents', label: 'เอกสาร', icon: '📄' },
-    { id: 'settings', label: 'ตั้งค่า', icon: '📐' },
-    { id: 'account', label: 'บัญชี', icon: '👤' }
+    { id: 'products', label: 'สินค้า', icon: 'tag' },
+    { id: 'pos', label: 'ตะกร้า', icon: 'shopping-cart', badge: cart.reduce((sum, item) => sum + item.qty, 0) },
+    { id: 'documents', label: 'เอกสาร', icon: 'file-text' },
+    { id: 'settings', label: 'ตั้งค่า', icon: 'sliders' },
+    { id: 'account', label: 'บัญชี', icon: 'user' }
   ]
 
   const handleAdd = () => {
@@ -144,14 +146,24 @@ export default function App() {
     <div className="app-shell">
       <NavBar tab={tab} setTab={setTab} onAdd={handleAdd} items={navItems} showAdd={false} />
 
-      <div className={`app-content ${tab === 'products' ? 'wide' : ''}`}>
+      <div className={`app-content ${tab === 'products' || tab === 'pos' ? 'wide' : ''}`}>
         <header className="app-header">
           <div className="brand">
-            <span className="brand-mark">฿</span>
+            <BrandMark />
             <div>
-              <h1>สีสกุลไชย</h1>
+              <h1>SSC Product</h1>
             </div>
           </div>
+          {productFormState && (
+            <div className="header-form-actions">
+              <button type="button" className="btn btn-ghost" onClick={productFormState.onCancel}>
+                ยกเลิก
+              </button>
+              <button type="submit" className="btn btn-primary" form="product-edit-form" disabled={productFormState.saving}>
+                {productFormState.saving ? 'กำลังบันทึก...' : 'บันทึก'}
+              </button>
+            </div>
+          )}
           <div className="header-meta">
             <strong>{profile?.name || 'ผู้ใช้งาน'}</strong>
             <span>{WEEKDAY} {DATE}</span>
@@ -161,49 +173,53 @@ export default function App() {
         <main className="app-main">
           <Suspense fallback={<p className="muted">กำลังโหลดหน้า...</p>}>
             {tab === 'products' && (
-              <ProductList savedUnits={units} savedCategories={categories} addSignal={addSignal} onAddToCart={addToCart} />
+              <ProductList
+                savedUnits={units}
+                savedCategories={categories}
+                addSignal={addSignal}
+                onAddToCart={addToCart}
+                onProductFormStateChange={setProductFormState}
+              />
             )}
-            {tab === 'pos' && <PosPage cart={cart} onCartChange={setCart} cartCreatedAt={cartCreatedAt} onCartCreatedAt={setCartCreatedAt} />}
+            {tab === 'pos' && <PosPage cart={cart} onCartChange={setCart} cartCreatedAt={cartCreatedAt} onCartCreatedAt={setCartCreatedAt} onOpenSettings={() => setTab('settings')} />}
             {tab === 'documents' && <OrderDocumentsPage />}
             {tab === 'settings' && <SettingsPage units={units} categories={categories} products={products} onProductsChange={setProducts} />}
             {tab === 'account' && (
-            <div className="page">
-              <div className="page-head">
-                <h2>บัญชีผู้ใช้</h2>
-              </div>
-              <p className="muted">
-                เข้าสู่ระบบในสิทธิ์: <strong>{ROLE_LABEL[role] || role}</strong>
-                {profile?.name ? ` (${profile.name})` : ''}
-              </p>
-              <button className="btn btn-danger" onClick={logout}>
-                ออกจากระบบ
-              </button>
-              {isAdmin && <div className="account-admin-tools">
-                <div className="settings-section-heading">
-                  <h3>🧑‍💼 จัดการพนักงาน</h3>
-                  <p>จัดการ PIN สิทธิ์การใช้งาน และตรวจสอบประวัติการทำงาน</p>
+                <div className="page account-page">
+                  <div className="page-head">
+                    <h2>บัญชีผู้ใช้</h2>
+                  </div>
+                  <section className="account-card" aria-labelledby="account-card-title">
+                    <div className="account-card-copy">
+                      <h3 id="account-card-title">บัญชีของฉัน</h3>
+                      <strong>{profile?.name || 'ผู้ใช้งาน'}</strong>
+                    </div>
+                    <span className="account-role-chip">{ROLE_LABEL[role] || role}</span>
+                    <button type="button" className="btn btn-danger-soft" onClick={logout}>
+                      ออกจากระบบ
+                    </button>
+                  </section>
+                  {isAdmin && (
+                    <section className="account-admin-section" aria-labelledby="account-admin-title">
+                      <h3 id="account-admin-title">ผู้ดูแลระบบ</h3>
+                      <StaffManager onOpenActivityLog={() => setShowActivityLog(true)} />
+                    </section>
+                  )}
+                  {showActivityLog && isAdmin && (
+                    <Suspense fallback={(
+                      <div className="pdm-popup-backdrop">
+                        <div className="pdm-popup activity-log-popup" role="dialog" aria-modal="true">
+                          <div className="pdm-popup-head"><h3>ประวัติกิจกรรม</h3></div>
+                          <div className="pdm-popup-body"><p className="muted small">กำลังโหลดประวัติกิจกรรม...</p></div>
+                        </div>
+                      </div>
+                    )}>
+                      <ActivityLogPage onClose={() => setShowActivityLog(false)} />
+                    </Suspense>
+                  )}
                 </div>
-                <StaffManager />
-                <div className="settings-activity-section">
-                  <button type="button" className="btn btn-primary" onClick={() => setShowActivityLog(true)}>
-                    ประวัติกิจกรรม
-                  </button>
-                </div>
-              </div>}
-            </div>
             )}
           </Suspense>
-          {showActivityLog && isAdmin && (
-            <Suspense fallback={(
-              <div className="modal-backdrop">
-                <div className="modal-card">
-                  <p className="muted small">กำลังโหลดประวัติกิจกรรม...</p>
-                </div>
-              </div>
-            )}>
-              <ActivityLogPage onClose={() => setShowActivityLog(false)} />
-            </Suspense>
-          )}
         </main>
       </div>
     </div>

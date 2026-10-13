@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore'
-import { createPortal } from 'react-dom'
 import { db } from '../firebase'
+import PopupLayer from './PopupLayer'
 
 const ACTION_LABEL = {
   create: 'เพิ่ม',
@@ -67,16 +67,17 @@ export default function ActivityLogPage({ onClose } = {}) {
 
   const body = (
     <div className="stack activity-log-panel">
-      <div className="page-head activity-log-head">
-        <div>
-          <span className="eyebrow">ประวัติการทำงาน</span>
-          <h2 id="activity-log-title">ประวัติกิจกรรม</h2>
-        </div>
-        {onClose && (
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="ปิด">✕</button>
-        )}
-      </div>
-      <p className="muted small">ติดตามการทำงานของระบบและผู้ใช้งานทั้งหมด (200 รายการล่าสุด)</p>
+      {!onClose && (
+        <>
+          <div className="page-head activity-log-head">
+            <div>
+              <span className="eyebrow">ประวัติการทำงาน</span>
+              <h2 id="activity-log-title">ประวัติกิจกรรม</h2>
+            </div>
+          </div>
+          <p className="muted small">ติดตามการทำงานของระบบและผู้ใช้งานทั้งหมด (200 รายการล่าสุด)</p>
+        </>
+      )}
       <div className="history-filter-row activity-log-filters">
         <input className="search-input" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="ค้นหารายชื่อ / ประเภท / รายละเอียด" />
         <select className="search-input" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
@@ -113,13 +114,10 @@ export default function ActivityLogPage({ onClose } = {}) {
   )
 
   if (onClose) {
-    return createPortal(
-      <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-        <div className="modal-card settings-manager activity-log-modal" role="dialog" aria-modal="true" aria-labelledby="activity-log-title">
-          {body}
-        </div>
-      </div>,
-      document.body
+    return (
+      <PopupLayer title="ประวัติกิจกรรม" description="ติดตามการทำงานของระบบและผู้ใช้งานทั้งหมด (200 รายการล่าสุด)" onClose={onClose} className="activity-log-popup">
+        {body}
+      </PopupLayer>
     )
   }
 

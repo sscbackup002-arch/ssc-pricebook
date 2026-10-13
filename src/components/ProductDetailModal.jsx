@@ -15,19 +15,20 @@ export default function ProductDetailModal({ product, onClose, onEdit, onDelete,
   const metaLine = [product.code].filter(Boolean).join(' · ')
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
+    <div className="modal-overlay pdm-overlay" onClick={onClose}>
+      <div className="modal-panel pdm-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header pdm-header">
+          <div className="pdm-title">
             <h3>{product.name}</h3>
             {metaLine && <p className="muted small product-meta">{metaLine}</p>}
           </div>
-          <button type="button" className="icon-btn modal-close" onClick={onClose} title="ปิด">
+          <button type="button" className="icon-btn modal-close pdm-close" onClick={onClose} title="ปิด">
             ✕
           </button>
         </div>
         <div className="modal-body">
           <ProductDetailPanel
+            layout="modal"
             product={product}
             onEdit={(p) => {
               onClose()
