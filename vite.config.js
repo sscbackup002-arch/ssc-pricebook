@@ -11,7 +11,8 @@ export default defineConfig({
           react: ['react', 'react-dom'],
           firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore'],
           spreadsheet: ['xlsx', 'papaparse'],
-          documents: ['jspdf', 'html-to-image']
+          documents: ['jspdf', 'html-to-image'],
+          qrcode: ['qrcode']
         }
       }
     }
@@ -22,8 +23,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'ราคาสินค้า - Price Book',
-        short_name: 'PriceBook',
+        name: 'SSC Product',
+        short_name: 'SSC Product',
         description: 'ระบบรวมราคาสินค้าและหน่วยสินค้าภายในร้าน',
         theme_color: '#1F5E5B',
         background_color: '#FAFAF7',
@@ -49,7 +50,8 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,ico}']
+        globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+        globIgnores: ['**/qrcode-*.js']
       }
     })
   ]
