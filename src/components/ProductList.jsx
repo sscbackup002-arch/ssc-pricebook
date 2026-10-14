@@ -8,7 +8,6 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
   writeBatch
 } from 'firebase/firestore'
@@ -21,34 +20,11 @@ import ProductDetailModal from './ProductDetailModal'
 import CategoryFilter from './CategoryFilter'
 import { useAuth } from '../context/AuthContext'
 import { logActivity } from '../utils/activityLog'
+import { syncPublicProductMirror } from '../utils/publicProductMirror'
 import { collectNewCategoryEntries, collectNewNames, uniqueByName, unitsOf } from '../utils/productTaxonomy'
 
-const PUBLIC_FIELDS = [
-  'name',
-  'category',
-  'subCategory',
-  'note',
-  'image',
-  'images',
-  'levels',
-  'variants',
-  'code',
-  'number',
-  'size'
-]
 const MAX_BULK_SELECTION = 1000
 const BULK_BATCH_SIZE = 400
-
-async function syncPublicMirror(id, data) {
-  if (data.shareEnabled) {
-    const publicDoc = {}
-    PUBLIC_FIELDS.forEach((k) => (publicDoc[k] = data[k] ?? null))
-    publicDoc.updatedAt = serverTimestamp()
-    await setDoc(doc(db, 'public_products', id), publicDoc)
-  } else {
-    await deleteDoc(doc(db, 'public_products', id)).catch(() => {})
-  }
-}
 
 export default function ProductList({ savedUnits, savedCategories, addSignal, onAddToCart, onProductFormStateChange }) {
   const { profile } = useAuth()
@@ -211,7 +187,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
         })
       }
       await updateDoc(doc(db, 'products', editing.id), { ...data, updatedAt: serverTimestamp() })
-      await syncPublicMirror(editing.id, data)
+      await syncPublicProductMirror(editing.id, data)
       await syncNewTaxonomy(data)
       await logActivity({ action: 'update', entityType: 'product', entityName: data.name, profile })
     } else {
@@ -220,7 +196,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       })
-      await syncPublicMirror(ref.id, data)
+      await syncPublicProductMirror(ref.id, data)
       await syncNewTaxonomy(data)
       await logActivity({ action: 'create', entityType: 'product', entityName: data.name, profile })
     }
@@ -270,6 +246,18 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
       profile,
       details: `${product.stock ?? 0} → ${newStock}`
     })
+  }
+
+  const handleImagesChange = async (product, images) => {
+    if (!canEdit) throw new Error('บัญชีนี้ไม่มีสิทธิ์ปรับภาพสินค้า')
+    const nextProduct = { ...product, images, image: images[0] || null }
+    await updateDoc(doc(db, 'products', product.id), {
+      images,
+      image: nextProduct.image,
+      updatedAt: serverTimestamp()
+    })
+    await syncPublicProductMirror(product.id, nextProduct)
+    await logActivity({ action: 'image_update', entityType: 'product', entityName: product.name, profile })
   }
 
   const toggleSelect = (id) => {
@@ -542,6 +530,7 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
           onDelete={handleDelete}
           onDuplicate={handleDuplicate}
           onStockChange={handleStockChange}
+          onImagesChange={handleImagesChange}
           onAddToCart={onAddToCart}
         />
       )}

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { db } from '../firebase'
+import BrandMark from './BrandMark'
 import PriceLadder from './PriceLadder'
 import VariantList from './VariantList'
 import ProductGallery from './ProductGallery'
+import Icon from './Icon'
 
 export default function PublicPriceList() {
   const [products, setProducts] = useState([])
@@ -30,7 +32,7 @@ export default function PublicPriceList() {
       <div className="app-content">
         <header className="app-header">
           <div className="brand">
-            <span className="brand-mark">฿</span>
+            <BrandMark />
             <div>
               <h1>ราคาสินค้า</h1>
               <p className="subtitle">รายการราคาสำหรับลูกค้า</p>
@@ -61,9 +63,9 @@ export default function PublicPriceList() {
                   <div key={p.id} className="product-card">
                     <div className="product-card-head" style={{ cursor: 'default' }}>
                       <div className="product-head-left">
-                        {(p.images?.[0] || p.image) && (
-                          <img src={p.images?.[0] || p.image} alt={p.name} className="product-thumb" />
-                        )}
+                        {p.images?.[0] || p.image
+                          ? <img src={p.images?.[0] || p.image} alt={p.name} className="product-thumb" width="44" height="44" loading="lazy" decoding="async" />
+                          : <span className="product-thumb product-thumb-empty" aria-hidden="true"><Icon name="image" size={20} /></span>}
                         <div>
                           <h3>{p.name}</h3>
                           {metaLine && <p className="muted small product-meta">{metaLine}</p>}

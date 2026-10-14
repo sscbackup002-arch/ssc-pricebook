@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import ProductDetailPanel from './ProductDetailPanel'
 import { productPriceStatus } from '../utils/productPrice'
+import Icon from './Icon'
 
 export default function ProductCard({
   product,
@@ -24,9 +25,9 @@ export default function ProductCard({
         {selectable && selected && <span className="selection-check" aria-label="เลือกแล้ว">✓</span>}
         <button className={`product-card-head-btn ${selectable && selected ? 'selected' : ''}`} onClick={() => selectable ? onToggleSelect() : setOpen((o) => !o)} aria-pressed={selectable ? selected : undefined}>
           <div className="product-head-left">
-            {(product.images?.[0] || product.image) && (
-              <img src={product.images?.[0] || product.image} alt={product.name} className="product-thumb" />
-            )}
+            {product.images?.[0] || product.image
+              ? <img src={product.images?.[0] || product.image} alt={product.name} className="product-thumb" width="44" height="44" loading="lazy" decoding="async" />
+              : <span className="product-thumb product-thumb-empty" aria-hidden="true"><Icon name="image" size={20} /></span>}
             <div>
               <h3>{product.name}</h3>
               {metaLine && <p className="muted small product-meta">{metaLine}</p>}

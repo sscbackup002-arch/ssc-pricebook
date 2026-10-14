@@ -3,6 +3,7 @@ import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
 import { db } from '../firebase'
 import UnitTierEditor, { emptyLevel } from './UnitTierEditor'
 import ImageGallery from './ImageGallery'
+import { imageDocumentSize } from '../utils/image'
 import { uniqueByName } from '../utils/productTaxonomy'
 import PortalPicker from './PortalPicker'
 
@@ -32,6 +33,7 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
   const [lowStockThreshold, setLowStockThreshold] = useState(initial?.lowStockThreshold ?? '')
   const [shareEnabled, setShareEnabled] = useState(initial?.shareEnabled || false)
   const [saving, setSaving] = useState(false)
+  const [imageSizeError, setImageSizeError] = useState('')
 
   useEffect(() => {
     onFormStateChange?.({ saving, onCancel })
@@ -65,7 +67,7 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
     if (!name.trim()) return
     setSaving(true)
 
-    await onSubmit({
+    const data = {
       code: code.trim(),
       name: name.trim(),
       category: category.trim(),
@@ -80,7 +82,14 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
       stock: stock === '' ? null : Number(stock),
       lowStockThreshold: lowStockThreshold === '' ? null : Number(lowStockThreshold),
       shareEnabled
-    })
+    }
+    if (imageDocumentSize({ ...initial, ...data }) > 900 * 1024) {
+      setImageSizeError('ขนาดข้อมูลสินค้ารวมรูปเกิน 900 KB กรุณาลดจำนวนหรือปรับรูปใหม่')
+      setSaving(false)
+      return
+    }
+    setImageSizeError('')
+    await onSubmit(data)
     setSaving(false)
   }
 
@@ -100,6 +109,7 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
       <div className="field">
         <span>รูปสินค้า (ถ้ามี)</span>
         <ImageGallery images={images} onChange={setImages} />
+        {imageSizeError && <p className="error-text" role="alert">{imageSizeError}</p>}
       </div>
 
       <div className="field-row">

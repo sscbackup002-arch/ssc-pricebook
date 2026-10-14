@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import PopupLayer from './PopupLayer'
-import { tierPricing, perBaseText, bundleText } from '../utils/tierPricing'
+import { tierPricing, perBaseText, bundleText, shortUnitLabel } from '../utils/tierPricing'
 
 const SEARCH_THRESHOLD = 8
 const tierKey = (tier) => tier.id || `${tier.unitName}-${tier.price}`
@@ -84,6 +84,7 @@ function TierList({ tiers, selectedId, baseNameOf, onPick }) {
         {visible.map((tier, index) => {
           const pricing = tierPricing(tier)
           const baseName = baseNameOf(tier)
+          const unitName = shortUnitLabel(tier.unitName) || 'ไม่ระบุหน่วย'
           const selected = tier.id === selectedId
           const showGroup = hasVariants && tier.variantLabel !== lastGroup
           lastGroup = tier.variantLabel
@@ -104,11 +105,11 @@ function TierList({ tiers, selectedId, baseNameOf, onPick }) {
                 onMouseMove={() => index !== activeIndex && setActiveIndex(index)}
               >
                 <span className="pdm-tier-option-top">
-                  <span className="pdm-tier-option-unit">{tier.unitName || 'หน่วย'}</span>
+                  <span className="pdm-tier-option-unit">{unitName}</span>
                   <strong className="pdm-tier-option-price">{perBaseText(pricing, baseName)}</strong>
                   {selected && <span className="pdm-tier-check" aria-hidden="true">✓</span>}
                 </span>
-                {!pricing.isBaseUnit && <small>{bundleText(pricing, baseName, tier.unitName, { full: true })}</small>}
+                {!pricing.isBaseUnit && <small>{bundleText(pricing, baseName, unitName, { full: true })}</small>}
               </div>
             </Fragment>
           )
@@ -119,34 +120,38 @@ function TierList({ tiers, selectedId, baseNameOf, onPick }) {
 }
 
 // Dark price box; opens a popup to pick another price step
-export default function PdmTierPicker({ tiers, selectedTier, baseNameOf, onSelect }) {
+export default function PdmTierPicker({ tiers, selectedTier, baseNameOf, onSelect, missingUnit = false }) {
   const [open, setOpen] = useState(false)
   const multiple = tiers.length > 1
 
   if (!selectedTier) {
     return (
       <div className="pdm-price pdm-price--empty">
-        <span className="pdm-price-sub">ยังไม่ได้ตั้งหน่วยและราคา</span>
+        <span className="pdm-price-sub">ยังไม่ตั้งราคา</span>
       </div>
     )
   }
 
   const pricing = tierPricing(selectedTier)
   const baseName = baseNameOf(selectedTier)
-  const bundle = bundleText(pricing, baseName, selectedTier.unitName)
+  const hasPrice = Number.isFinite(Number(selectedTier.price)) && Number(selectedTier.price) > 0
+  const unitName = shortUnitLabel(selectedTier.unitName) || 'ไม่ระบุหน่วย'
+  const bundle = hasPrice ? bundleText(pricing, baseName, unitName) : ''
 
   return (
     <>
       <button
         type="button"
-        className={`pdm-price ${multiple ? 'pdm-price--clickable' : ''}`}
+        className={`pdm-price ${multiple ? 'pdm-price--clickable' : ''} ${!hasPrice ? 'pdm-price--empty' : ''} ${missingUnit ? 'pdm-price--unit-missing' : ''}`}
         aria-haspopup={multiple ? 'dialog' : undefined}
         aria-expanded={multiple ? open : undefined}
         onClick={() => multiple && setOpen(true)}
       >
         <span className="pdm-price-main">
           {selectedTier.variantLabel && <span className="pdm-price-variant">{selectedTier.variantLabel}</span>}
-          <strong className="pdm-price-amount">{perBaseText(pricing, baseName)}</strong>
+          {hasPrice
+            ? <strong className="pdm-price-amount">{perBaseText(pricing, baseName)}</strong>
+            : <span className="pdm-price-sub">ยังไม่ตั้งราคา</span>}
           {bundle && <span className="pdm-price-sub">{bundle}</span>}
         </span>
         {multiple && <span className="pdm-price-arrow" aria-hidden="true">▾</span>}

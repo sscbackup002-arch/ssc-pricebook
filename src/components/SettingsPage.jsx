@@ -13,6 +13,7 @@ import BulkPriceTool from './BulkPriceTool'
 import BackupTools from './BackupTools'
 import TrashBin from './TrashBin'
 import BulkImageUploadTool from './BulkImageUploadTool'
+import LegacyImageFitTool from './LegacyImageFitTool'
 import PromptPayQrPopup from './PromptPayQrPopup'
 import PromptPayAccountsEditor from './PromptPayAccountsEditor'
 import { getPromptPayAccounts } from '../utils/promptPay'
@@ -89,7 +90,7 @@ export default function SettingsPage({ units = [], categories = [], products = [
 
   useEffect(() => setShopDetails(remoteShopDetails), [remoteShopDetails])
   useEffect(() => {
-    if (activeDialog !== 'price' && activeDialog !== 'images') setInfoDialog('')
+    if (activeDialog !== 'price' && activeDialog !== 'images' && activeDialog !== 'image-fit') setInfoDialog('')
   }, [activeDialog])
 
   const copyLink = async () => {
@@ -213,6 +214,7 @@ export default function SettingsPage({ units = [], categories = [], products = [
       rows: [
         { icon: 'price', title: 'ปรับราคาหลายรายการ', subtitle: 'ปรับราคาเป็นชุดตามหมวดหมู่หรือสินค้าที่เลือก', tone: 'tools', onClick: () => setActiveDialog('price') },
         { icon: 'image', title: 'จัดการรูปภาพหลายรายการ', subtitle: 'จับคู่และเพิ่มรูปภาพให้สินค้าเป็นชุด', count: activeProducts.length, tone: 'tools', onClick: () => setActiveDialog('images') },
+        ...(isAdmin ? [{ icon: 'image', title: 'จัดรูปเดิมให้พอดี', subtitle: 'สำรองและปรับรูปสินค้าเก่าเป็นชุด', tone: 'tools', onClick: () => setActiveDialog('image-fit') }] : []),
         { icon: 'sheet', title: 'นำเข้า/ส่งออก Excel-CSV', subtitle: 'จัดการข้อมูลสินค้าด้วยไฟล์', tone: 'tools', onClick: () => setActiveDialog('csv') },
         { icon: 'trash', title: 'ถังขยะ', subtitle: 'เก็บรายการที่ลบไว้ 30 วัน', count: trashedCount, tone: 'tools', onClick: () => setActiveDialog('trash') }
       ]
@@ -341,6 +343,11 @@ export default function SettingsPage({ units = [], categories = [], products = [
         <PopupLayer title="จัดการรูปภาพหลายรายการ" description="เลือกและจับคู่ไฟล์รูปภาพให้สินค้าหลายรายการ" onClose={() => setActiveDialog('')} className="settings-popup settings-popup-wide">
           <BulkImageUploadTool categories={categories} products={products} embedded />
           <div className="settings-tool-info"><span>เลือกไฟล์หลายภาพแล้วตรวจสอบการจับคู่ก่อนบันทึก</span><button type="button" className="btn btn-ghost btn-sm" onClick={() => setInfoDialog('images')} aria-label="ข้อมูลเพิ่มเติมเกี่ยวกับการจัดการรูปภาพ"><Icon name="info" /> ข้อมูล</button></div>
+        </PopupLayer>
+      )}
+      {activeDialog === 'image-fit' && isAdmin && (
+        <PopupLayer title="จัดรูปเดิมให้พอดี" description="สำรองรูปเดิมก่อน แล้วประมวลผลและตรวจทีละ 20 รายการ" onClose={() => setActiveDialog('')} className="settings-popup settings-popup-wide">
+          <LegacyImageFitTool categories={categories} products={activeProducts} />
         </PopupLayer>
       )}
       {activeDialog === 'csv' && (

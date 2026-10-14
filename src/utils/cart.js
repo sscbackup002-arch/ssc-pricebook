@@ -32,9 +32,12 @@ export function sellableTiers(product) {
 
 export function addProductToCart(currentCart, product, tier = sellableTiers(product)[0], quantity = 1) {
   if (!tier) return { cart: currentCart, error: `สินค้านี้ยังไม่มีหน่วยหรือราคา: ${product.name}` }
+  const baseUnitPrice = Number(tier.price)
+  if (!Number.isFinite(baseUnitPrice) || baseUnitPrice <= 0) {
+    return { cart: currentCart, error: `ยังไม่ได้ตั้งราคาสินค้า: ${product.name}`, errorCode: 'price-not-set' }
+  }
   const qtyToAdd = Math.max(1, Number(quantity) || 1)
   const baseUnitsPerUnit = Number(tier.baseUnitsPerUnit || 1)
-  const baseUnitPrice = Number(tier.price) || 0
   const effectiveUnitPrice = baseUnitPrice * baseUnitsPerUnit
 
   if (tier.tracksStock && Number(product.stock ?? 0) < Number(baseUnitsPerUnit * qtyToAdd)) {

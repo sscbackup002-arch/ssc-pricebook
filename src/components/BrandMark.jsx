@@ -1,10 +1,13 @@
 export default function BrandMark({ size = 36 }) {
+  const isLarge = size >= 56
+  const src = isLarge ? '/brand/app-logo-header-256.png' : '/brand/app-logo-header-128.png'
+  const srcSet = '/brand/app-logo-header-128.png 1x, /brand/app-logo-header-256.png 2x'
+
   return (
     <img
       className="brand-logo"
-      src="/brand/ssc-logo-128.png"
-      srcSet="/brand/ssc-logo-128.png 128w, /brand/ssc-logo-256.png 256w"
-      sizes={`${size}px`}
+      src={src}
+      srcSet={srcSet}
       width={size}
       height={size}
       alt="SSC"
@@ -12,9 +15,9 @@ export default function BrandMark({ size = 36 }) {
       draggable={false}
       style={{
         objectFit: 'contain',
-        border: '1px solid rgba(0,0,0,.06)',
         borderRadius: '22%'
       }}
     />
   )
 }
+

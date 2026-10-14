@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { showToast } from '../utils/toast'
+import BrandMark from './BrandMark'
 
 const MAX_PIN = 6
 const MIN_PIN = 4
@@ -36,7 +37,7 @@ export default function PinLogin() {
     <div className="auth-screen">
       <div className="auth-card">
         <div className="brand">
-          <span className="brand-mark">฿</span>
+          <BrandMark size={56} />
           <div>
             <h1>สีสกุลไชย</h1>
             <p className="subtitle">ใส่รหัส PIN ของคุณเพื่อเข้าใช้งาน</p>

@@ -53,7 +53,8 @@ export default function App() {
     const result = addProductToCart(cart, product, tier, qty)
     if (cart.length === 0 && result.cart.length > 0) setCartCreatedAt(new Date().toISOString())
     setCart(result.cart)
-    if (result.error) setDataError(result.error)
+    if (result.errorCode === 'price-not-set') showToast(result.error, 'error', 3000)
+    else if (result.error) setDataError(result.error)
   }
 
   useEffect(() => {
@@ -127,13 +128,13 @@ export default function App() {
   }, [dataError])
 
   if (isPublicView) {
-    return <Suspense fallback={<div className="splash"><span className="brand-mark">฿</span></div>}><PublicPriceList /></Suspense>
+    return <Suspense fallback={<div className="splash"><BrandMark size={56} /></div>}><PublicPriceList /></Suspense>
   }
 
   if (showSplash) {
     return (
       <div className="splash">
-        <span className="brand-mark">฿</span>
+        <BrandMark size={56} />
       </div>
     )
   }
