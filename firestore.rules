@@ -25,6 +25,46 @@ service cloud.firestore {
     function hasSession() { return currentRole() != null; }
     function isEditor() { return currentRole() == 'admin' || currentRole() == 'editor'; }
     function isAdmin() { return currentRole() == 'admin'; }
+    function hasWarehouseAccess() {
+      let s = sessionData();
+      return isEditor()
+        || (s != null
+          && currentRole() != null
+          && exists(/databases/$(database)/documents/staff/$(s.pin))
+          && get(/databases/$(database)/documents/staff/$(s.pin)).data.warehouseAccess == true);
+    }
+    function currentStaffName() {
+      let s = sessionData();
+      return s != null
+        && currentRole() != null
+        && exists(/databases/$(database)/documents/staff/$(s.pin))
+        ? get(/databases/$(database)/documents/staff/$(s.pin)).data.name
+        : null;
+    }
+    function isCurrentStaff(data) {
+      let s = sessionData();
+      return s != null
+        && currentStaffName() != null
+        && data.createdByPin == s.pin
+        && data.createdByName == currentStaffName();
+    }
+    function canProxy() {
+      let s = sessionData();
+      return s != null
+        && currentRole() != null
+        && exists(/databases/$(database)/documents/staff/$(s.pin))
+        && get(/databases/$(database)/documents/staff/$(s.pin)).data.canProxy == true;
+    }
+    function isAuthorizedStaffAssignment(staffPin, staffName, proxy) {
+      return staffPin is string
+        && staffName is string
+        && proxy is bool
+        && exists(/databases/$(database)/documents/staff/$(staffPin))
+        && get(/databases/$(database)/documents/staff/$(staffPin)).data.active == true
+        && get(/databases/$(database)/documents/staff/$(staffPin)).data.name == staffName
+        && ((proxy == true && canProxy())
+          || (proxy == false && staffPin == sessionData().pin));
+    }
 
     // staff: document id = ตัว PIN เอง
     // - "get" (อ่านทีละรายการด้วย PIN ที่รู้อยู่แล้ว) อนุญาตให้ทุกคนที่ sign-in (แม้ยังไม่มี session)
@@ -32,7 +72,7 @@ service cloud.firestore {
     // - "list" (ดึงทั้งรายการ) อนุญาตเฉพาะแอดมิน กัน PIN ทั้งหมดรั่วไหล
     match /staff/{pin} {
       allow get: if signedIn();
-      allow list: if isAdmin();
+      allow list: if isAdmin() || canProxy();
       allow create, update, delete: if isAdmin();
     }
 
@@ -47,8 +87,26 @@ service cloud.firestore {
     }
 
     match /products/{productId} {
-      allow read: if hasSession();
-      allow create, update: if isEditor();
+      allow read: if isEditor() || hasWarehouseAccess();
+      allow create: if isEditor();
+      allow update: if isEditor() || (
+        hasWarehouseAccess()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'warehouseStock',
+            'shelfStock',
+            'stockShelf',
+            'stockWarehouse',
+            'stock',
+            'supplierId',
+            'supplierName',
+            'supplierCode',
+            'shelfThreshold',
+            'warehouseThreshold',
+            'lowStockThreshold',
+            'updatedAt'
+          ])
+      );
       // ลบถาวรจริง ๆ (จากถังขยะ) เฉพาะแอดมินเท่านั้น — การ "ลบ" ปกติของ editor คือ soft-delete
       // (แค่ update ฟิลด์ deletedAt) ซึ่งอยู่ภายใต้สิทธิ์ update ด้านบนอยู่แล้ว
       allow delete: if isAdmin();
@@ -76,9 +134,14 @@ service cloud.firestore {
       allow write: if isEditor();
     }
 
+    // เรตค่าคอมเป็นการตั้งค่าแอดมินเท่านั้น แม้ตอนนี้ยังเป็น placeholder
+    match /settings/commission_rates {
+      allow read, write: if isAdmin();
+    }
+
     match /settings/{settingId} {
       allow read: if hasSession();
-      allow write: if isEditor();
+      allow write: if isEditor() && settingId != 'commission_rates';
     }
 
     // สำเนาสินค้าที่เปิดแชร์ให้ลูกค้าดูผ่านลิงก์สาธารณะ (ไม่ต้องใส่ PIN)
@@ -112,9 +175,69 @@ service cloud.firestore {
       allow delete: if isEditor() && resource.data.status == 'cancelled';
     }
 
+    // ผู้จัดจำหน่าย — มีข้อมูลสำหรับผู้ใช้ที่มี session;
+    // เฉพาะ admin/editor เท่านั้นที่เพิ่มหรือแก้ไขข้อมูลบริษัท
+    match /suppliers/{supplierId} {
+      allow read: if hasSession();
+      allow create, update: if isEditor();
+      allow delete: if isAdmin();
+    }
+
+    // work_logs เป็นแหล่งข้อมูลรวมของสถิติและค่าคอมมิชชั่น
+    // create ได้เฉพาะเมื่อผู้บันทึกตรงกับ session และกรณี proxy ต้องมี canProxy
+    match /work_logs/{logId} {
+      allow read: if isAdmin()
+        || (hasWarehouseAccess()
+          && (resource.data.staffPin == sessionData().pin
+            || resource.data.recordedByPin == sessionData().pin));
+      allow create: if hasWarehouseAccess()
+        && request.resource.data.recordedByPin == sessionData().pin
+        && request.resource.data.recordedByName == currentStaffName()
+        && isAuthorizedStaffAssignment(
+          request.resource.data.staffPin,
+          request.resource.data.staffName,
+          request.resource.data.proxy
+        );
+      allow update: if isAdmin()
+        && request.resource.data.correctionReason is string
+        && request.resource.data.correctionReason.size() > 0;
+      allow delete: if isAdmin()
+        && resource.data.correctionReason is string
+        && resource.data.correctionReason.size() > 0;
+    }
+
+    // ใบสั่งซื้อ stock ฝั่ง purchase order ใหม่
+    match /purchase_orders/{orderId} {
+      allow read: if hasWarehouseAccess();
+      allow create, update: if isEditor();
+      allow delete: if isAdmin();
+    }
+
     match /stock_movements/{movementId} {
-      allow read: if isEditor();
-      allow create: if isEditor();
+      allow read: if hasWarehouseAccess();
+      allow create: if hasWarehouseAccess()
+        && isCurrentStaff(request.resource.data)
+        && isAuthorizedStaffAssignment(
+          request.resource.data.performedByPin,
+          request.resource.data.performedByName,
+          request.resource.data.proxy
+        );
+      allow update, delete: if false;
+    }
+
+    match /stock_orders/{orderId} {
+      allow read: if hasWarehouseAccess();
+      allow create: if hasWarehouseAccess() && isCurrentStaff(request.resource.data);
+      allow update: if hasWarehouseAccess()
+        && request.resource.data.processedByName == currentStaffName()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'updatedAt', 'processedByName']);
+      allow delete: if false;
+    }
+
+    match /internal_deliveries/{deliveryId} {
+      allow read: if hasWarehouseAccess();
+      allow create: if hasWarehouseAccess() && isCurrentStaff(request.resource.data);
       allow update, delete: if false;
     }
 
