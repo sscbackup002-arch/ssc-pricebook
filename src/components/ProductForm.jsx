@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { addDoc, collection, onSnapshot, orderBy, query, serverTimestamp } from 'firebase/firestore'
 import { db } from '../firebase'
 import UnitTierEditor, { emptyLevel } from './UnitTierEditor'
 import ImageGallery from './ImageGallery'
@@ -31,20 +31,72 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
   )
   const [stock, setStock] = useState(initial?.stock ?? '')
   const [lowStockThreshold, setLowStockThreshold] = useState(initial?.lowStockThreshold ?? '')
+  const [stockShelf, setStockShelf] = useState(initial?.stockShelf ?? initial?.shelfStock ?? initial?.stock ?? '')
+  const [stockWarehouse, setStockWarehouse] = useState(initial?.stockWarehouse ?? initial?.warehouseStock ?? '')
+  const [shelfThreshold, setShelfThreshold] = useState(initial?.shelfThreshold ?? '')
+  const [warehouseThreshold, setWarehouseThreshold] = useState(initial?.warehouseThreshold ?? '')
+  const [supplierId, setSupplierId] = useState(initial?.supplierId || '')
+  const [suppliers, setSuppliers] = useState([])
+  const [supplierSearch, setSupplierSearch] = useState('')
+  const [supplierError, setSupplierError] = useState('')
+  const [detailPage, setDetailPage] = useState(null)
   const [shareEnabled, setShareEnabled] = useState(initial?.shareEnabled || false)
   const [saving, setSaving] = useState(false)
   const [imageSizeError, setImageSizeError] = useState('')
+  const detailHeadingRef = useRef(null)
+  const priceTriggerRef = useRef(null)
+  const supplierTriggerRef = useRef(null)
+  const returnFocusRef = useRef(null)
 
   useEffect(() => {
     onFormStateChange?.({ saving, onCancel })
     return () => onFormStateChange?.(null)
   }, [onCancel, onFormStateChange, saving])
 
+  useEffect(() => onSnapshot(
+    query(collection(db, 'suppliers'), orderBy('name')),
+    (snapshot) => {
+      setSuppliers(snapshot.docs
+        .map((item) => ({ id: item.id, ...item.data() }))
+        .filter((item) => item.active !== false))
+      setSupplierError('')
+    },
+    (error) => setSupplierError(`โหลดรายชื่อผู้จัดจำหน่ายไม่สำเร็จ: ${error.message}`)
+  ), [])
+
+  useEffect(() => {
+    if (detailPage) detailHeadingRef.current?.focus()
+    else returnFocusRef.current?.focus()
+  }, [detailPage])
+
   const subCategories = uniqueByName((savedCategories || []).filter((candidate) => {
     if (!candidate.parentCategory) return false
     const parent = (savedCategories || []).find((parentCandidate) => parentCandidate.id === candidate.parentCategory)
     return (parent?.name || candidate.parentCategory) === category
   }))
+
+  const selectedSupplier = suppliers.find((item) => item.id === supplierId)
+  const filteredSuppliers = useMemo(() => {
+    const keyword = supplierSearch.trim().toLocaleLowerCase('th')
+    return suppliers.filter((supplier) =>
+      !keyword || [supplier.name, supplier.code].some((value) =>
+        String(value || '').toLocaleLowerCase('th').includes(keyword)
+      )
+    )
+  }, [supplierSearch, suppliers])
+
+  const openDetailPage = (page, triggerRef) => {
+    returnFocusRef.current = triggerRef.current
+    if (page === 'supplier') setSupplierSearch('')
+    setDetailPage(page)
+  }
+
+  const closeDetailPage = () => setDetailPage(null)
+
+  const chooseSupplier = (id) => {
+    setSupplierId(id)
+    closeDetailPage()
+  }
 
   const handleQuickAddUnit = async (nextName) => {
     const trimmed = (nextName || '').trim()
@@ -66,6 +118,9 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
     e.preventDefault()
     if (!name.trim()) return
     setSaving(true)
+    const shelf = stockShelf === '' ? 0 : Number(stockShelf)
+    const warehouse = stockWarehouse === '' ? 0 : Number(stockWarehouse)
+    const supplier = suppliers.find((item) => item.id === supplierId)
 
     const data = {
       code: code.trim(),
@@ -79,8 +134,15 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
       variants: [],
       images,
       image: images[0] || null, // เก็บรูปหลักซ้ำไว้ในฟิลด์เดิมด้วย เผื่อโค้ด/ข้อมูลส่วนอื่นยังอ้างอิงอยู่
-      stock: stock === '' ? null : Number(stock),
+      stock: stockShelf === '' && stockWarehouse === '' ? (stock === '' ? null : Number(stock)) : shelf + warehouse,
+      stockShelf: shelf,
+      stockWarehouse: warehouse,
       lowStockThreshold: lowStockThreshold === '' ? null : Number(lowStockThreshold),
+      shelfThreshold: shelfThreshold === '' ? null : Number(shelfThreshold),
+      warehouseThreshold: warehouseThreshold === '' ? null : Number(warehouseThreshold),
+      supplierId: supplier?.id || '',
+      supplierName: supplier?.name || '',
+      supplierCode: supplier?.code || '',
       shareEnabled
     }
     if (imageDocumentSize({ ...initial, ...data }) > 900 * 1024) {
@@ -94,7 +156,13 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
   }
 
   return (
-    <form id="product-edit-form" onSubmit={submit} className="stack form-card">
+    <>
+    <form id="product-edit-form" onSubmit={submit} className="form-card">
+      <div
+        className="stack product-form-content"
+        aria-hidden={Boolean(detailPage)}
+        ref={(element) => { if (element) element.inert = Boolean(detailPage) }}
+      >
       <div className="field-row">
         <label className="field">
           <span>ชื่อสินค้า *</span>
@@ -151,8 +219,21 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
         </div>
 
       <div className="field">
-        <span>หน่วยและบันไดราคา</span>
-        <UnitTierEditor levels={levels} onChange={setLevels} savedUnits={savedUnits} />
+        <span>ระดับราคา</span>
+        <button
+          ref={priceTriggerRef}
+          type="button"
+          className="product-form-slide-trigger"
+          aria-controls="product-form-detail-page"
+          aria-expanded={detailPage === 'price'}
+          onClick={() => openDetailPage('price', priceTriggerRef)}
+        >
+          <span className="product-form-slide-trigger-copy">
+            <strong>กำหนดระดับราคา</strong>
+            <small>{levels.length} ระดับราคา</small>
+          </span>
+          <span className="product-form-slide-trigger-arrow" aria-hidden="true">›</span>
+        </button>
       </div>
 
       <label className="field">
@@ -160,28 +241,68 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
         <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="เช่น สีที่มีในสต็อก" />
       </label>
 
+      <div className="field">
+        <span>ผู้จัดจำหน่าย (ถ้ามี)</span>
+        <button
+          ref={supplierTriggerRef}
+          type="button"
+          className="product-form-slide-trigger"
+          aria-controls="product-form-detail-page"
+          aria-expanded={detailPage === 'supplier'}
+          onClick={() => openDetailPage('supplier', supplierTriggerRef)}
+        >
+          <span className="product-form-slide-trigger-copy">
+            <strong>
+              {selectedSupplier?.name ||
+                (supplierId ? initial?.supplierName || initial?.supplierCode || 'ผู้จัดจำหน่ายที่เลือกไว้' : 'ไม่ระบุผู้จัดจำหน่าย')}
+            </strong>
+            <small>{selectedSupplier?.code || (supplierId ? initial?.supplierCode : '') || 'แตะเพื่อเลือกหรือค้นหา'}</small>
+          </span>
+          <span className="product-form-slide-trigger-arrow" aria-hidden="true">›</span>
+        </button>
+      </div>
+
       <div className="field-row">
         <label className="field">
-          <span>สต็อกคงเหลือ (หน่วยฐาน, ถ้ามี)</span>
+          <span>สต็อกหน้าชั้นเรียง (หน่วยฐาน)</span>
           <input
             type="number"
             inputMode="numeric"
-            min="0"
-            value={stock}
-            onChange={(e) => setStock(e.target.value)}
-            placeholder="เช่น 120"
+            value={stockShelf}
+            onChange={(e) => setStockShelf(e.target.value)}
+            placeholder="เช่น 20"
           />
         </label>
         <label className="field">
-          <span>แจ้งเตือนเมื่อเหลือน้อยกว่า</span>
+          <span>สต็อกโกดัง (หน่วยฐาน)</span>
           <input
             type="number"
             inputMode="numeric"
-            min="0"
+            value={stockWarehouse}
+            onChange={(e) => setStockWarehouse(e.target.value)}
+            placeholder="เช่น 100"
+          />
+        </label>
+      </div>
+
+      <div className="field-row">
+        <label className="field">
+          <span>เกณฑ์แจ้งเตือนรวม</span>
+          <input
+            type="number"
+            inputMode="numeric"
             value={lowStockThreshold}
             onChange={(e) => setLowStockThreshold(e.target.value)}
             placeholder="เช่น 10"
           />
+        </label>
+        <label className="field">
+          <span>เกณฑ์หน้าชั้น (ถ้ามี)</span>
+          <input type="number" inputMode="numeric" value={shelfThreshold} onChange={(e) => setShelfThreshold(e.target.value)} placeholder="เช่น 5" />
+        </label>
+        <label className="field">
+          <span>เกณฑ์โกดัง (ถ้ามี)</span>
+          <input type="number" inputMode="numeric" value={warehouseThreshold} onChange={(e) => setWarehouseThreshold(e.target.value)} placeholder="เช่น 20" />
         </label>
       </div>
 
@@ -189,7 +310,72 @@ export default function ProductForm({ initial, savedUnits, savedCategories, onSu
         <input type="checkbox" checked={shareEnabled} onChange={(e) => setShareEnabled(e.target.checked)} />
         <span>แสดงในลิงก์แชร์ราคาให้ลูกค้าดู (ไม่ต้องใส่ PIN)</span>
       </label>
-
+      </div>
     </form>
+
+    <section
+      id="product-form-detail-page"
+      className={`product-form-slide${detailPage ? ' is-open' : ''}`}
+      aria-hidden={!detailPage}
+      ref={(element) => { if (element) element.inert = !detailPage }}
+    >
+      <div className="product-form-slide-page">
+        <header className="product-form-slide-header">
+          <button type="button" className="btn btn-ghost" onClick={closeDetailPage}>‹ กลับ</button>
+          <h2 ref={detailHeadingRef} tabIndex={-1}>
+            {detailPage === 'price' ? 'ระดับราคา' : 'ผู้จัดจำหน่าย'}
+          </h2>
+        </header>
+        <div className="product-form-slide-content">
+          {detailPage === 'price' && (
+            <UnitTierEditor levels={levels} onChange={setLevels} savedUnits={savedUnits} />
+          )}
+          {detailPage === 'supplier' && (
+            <div className="product-supplier-picker">
+              <label className="field">
+                <span>ค้นหาชื่อหรือรหัสผู้จัดจำหน่าย</span>
+                <input
+                  type="search"
+                  value={supplierSearch}
+                  onChange={(event) => setSupplierSearch(event.target.value)}
+                  placeholder="พิมพ์ชื่อหรือรหัสบริษัท"
+                  autoComplete="off"
+                />
+              </label>
+              {supplierError && <p className="error-text" role="alert">{supplierError}</p>}
+              <div className="product-supplier-options" aria-label="รายการผู้จัดจำหน่าย">
+                <button
+                  type="button"
+                  className={`product-supplier-option${!supplierId ? ' selected' : ''}`}
+                  aria-pressed={!supplierId}
+                  onClick={() => chooseSupplier('')}
+                >
+                  <strong>ไม่ระบุผู้จัดจำหน่าย</strong>
+                  <small>ล้างรายการที่เลือกไว้</small>
+                </button>
+                {filteredSuppliers.map((supplier) => (
+                  <button
+                    key={supplier.id}
+                    type="button"
+                    className={`product-supplier-option${supplierId === supplier.id ? ' selected' : ''}`}
+                    aria-pressed={supplierId === supplier.id}
+                    onClick={() => chooseSupplier(supplier.id)}
+                  >
+                    <strong>{supplier.name}</strong>
+                    <small>{supplier.code ? `รหัสบริษัท ${supplier.code}` : 'ไม่มีรหัสบริษัท'}</small>
+                  </button>
+                ))}
+                {!supplierError && !filteredSuppliers.length && (
+                  <p className="muted small">
+                    {suppliers.length ? 'ไม่พบผู้จัดจำหน่ายที่ตรงกับคำค้นหา' : 'ยังไม่มีผู้จัดจำหน่ายในทะเบียน'}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+    </>
   )
 }

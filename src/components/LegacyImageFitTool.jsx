@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useAuth } from '../context/AuthContext'
@@ -28,7 +28,7 @@ function getFitRatio(crop, source) {
   return Math.max(content.width, content.height) / Math.max(source.width, source.height)
 }
 
-export default function LegacyImageFitTool({ categories = [], products = [] }) {
+export default function LegacyImageFitTool({ categories = [], products = [], onPrimaryAction }) {
   const { profile } = useAuth()
   const isAdmin = profile?.role === 'admin'
   const [category, setCategory] = useState('')
@@ -239,6 +239,30 @@ export default function LegacyImageFitTool({ categories = [], products = [] }) {
     }
   }
 
+  const processNextGroupRef = useRef(processNextGroup)
+  const saveGroupRef = useRef(saveGroup)
+  processNextGroupRef.current = processNextGroup
+  saveGroupRef.current = saveGroup
+
+  useEffect(() => {
+    if (!onPrimaryAction || editingImage) return
+    if (records.length > 0) {
+      onPrimaryAction('image-fit', {
+        label: saving ? 'กำลังบันทึก...' : 'บันทึกภาพที่พร้อมและไปต่อ',
+        disabled: saving || processing,
+        onClick: () => saveGroupRef.current()
+      })
+    } else if (cursor < targets.length) {
+      onPrimaryAction('image-fit', {
+        label: processing ? 'กำลังจัดรูป...' : 'พรีวิว 20 รายการ',
+        disabled: !backupReady || processing || saving,
+        onClick: () => processNextGroupRef.current()
+      })
+    } else {
+      onPrimaryAction('image-fit', null)
+    }
+  }, [onPrimaryAction, editingImage, records.length, cursor, targets.length, backupReady, processing, saving])
+
   if (!isAdmin) return null
 
   return (
@@ -267,16 +291,16 @@ export default function LegacyImageFitTool({ categories = [], products = [] }) {
         <div><span className="summary-label">บันทึกแล้ว</span><strong>{updatedCount}</strong></div>
       </div>
 
-      <div className="legacy-image-actions">
+      {!editingImage && <div className={`legacy-image-actions ${!onPrimaryAction && records.length === 0 && cursor < targets.length ? 'has-primary-action' : ''}`}>
         <button type="button" className="btn btn-secondary" onClick={downloadBackup} disabled={!targets.length || processing || saving}>
           <Icon name="download" size={16} /> ดาวน์โหลดสำรอง JSON
         </button>
-        {records.length === 0 && cursor < targets.length && (
+        {!onPrimaryAction && records.length === 0 && cursor < targets.length && (
           <button type="button" className="btn btn-primary" onClick={processNextGroup} disabled={!backupReady || processing || saving}>
             {processing ? 'กำลังจัดรูป...' : 'พรีวิว 20 รายการ'}
           </button>
         )}
-      </div>
+      </div>}
 
       {(processing || saving) && (
         <div className="image-batch-progress" role="status">
@@ -285,7 +309,7 @@ export default function LegacyImageFitTool({ categories = [], products = [] }) {
         </div>
       )}
 
-      {records.length > 0 && (
+      {records.length > 0 && !editingImage && !onPrimaryAction && (
         <div className="legacy-image-records">
           {records.map((record) => (
             <article key={record.product.id} className={`legacy-image-record ${record.error ? 'has-error' : ''}`}>
@@ -301,12 +325,15 @@ export default function LegacyImageFitTool({ categories = [], products = [] }) {
                   <span className={`legacy-image-status legacy-image-status--${row.status}`}>
                     {row.status === 'skip' ? 'พอดีแล้ว' : row.status === 'error' ? row.error : 'พร้อม'}
                   </span>
-                  <button type="button" className="btn btn-secondary" onClick={() => setEditingImage({
-                    productId: record.product.id,
-                    index: row.index,
-                    source: row.before,
-                    isCover: row.index === 0
-                  })}>แก้</button>
+                  <button type="button" className="btn btn-secondary" onClick={() => {
+                    setEditingImage({
+                      productId: record.product.id,
+                      index: row.index,
+                      source: row.before,
+                      isCover: row.index === 0
+                    })
+                    onPrimaryAction?.('image-fit', null)
+                  }}>แก้</button>
                 </div>
               ))}
             </article>
@@ -334,6 +361,9 @@ export default function LegacyImageFitTool({ categories = [], products = [] }) {
           }}
           onCancel={() => setEditingImage(null)}
           onConfirm={(canvas) => updateRecordImage(editingImage.productId, editingImage.index, canvasToProductDataUrl(canvas))}
+          onPrimaryAction={onPrimaryAction}
+          primaryActionId="image-fit"
+          inline
         />
       )}
     </div>

@@ -23,12 +23,14 @@ function unlockScroll() {
 }
 
 // Mark an element with data-autofocus to receive focus when the popup opens
-export default function PopupLayer({ title, description, onClose, children, footer, headerContent, className = '' }) {
+export default function PopupLayer({ title, description, onClose, onEscape, children, footer, headerContent, className = '' }) {
   const id = useId()
   const titleId = `${id}-title`
   const dialogRef = useRef(null)
   const onCloseRef = useRef(onClose)
+  const onEscapeRef = useRef(onEscape)
   onCloseRef.current = onClose
+  onEscapeRef.current = onEscape
 
   useEffect(() => {
     const opener = document.activeElement
@@ -46,11 +48,12 @@ export default function PopupLayer({ title, description, onClose, children, foot
         // keep Esc from reaching the product modal underneath
         e.stopImmediatePropagation()
         e.preventDefault()
-        onCloseRef.current?.()
+        if (onEscapeRef.current) onEscapeRef.current()
+        else onCloseRef.current?.()
         return
       }
       if (e.key !== 'Tab' || !dialog) return
-      const items = [...dialog.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null)
+      const items = [...dialog.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null && !el.closest('[inert]'))
       if (!items.length) {
         e.preventDefault()
         return

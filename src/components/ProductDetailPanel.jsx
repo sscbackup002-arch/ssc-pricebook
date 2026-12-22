@@ -15,6 +15,7 @@ import { sellableTiers } from '../utils/cart'
 import { levelsForTier, round2, shortUnitLabel, tierPricing } from '../utils/tierPricing'
 import { formatBaht } from '../utils/format'
 import { canvasToProductDataUrl, imageDocumentSize } from '../utils/image'
+import { getStockTotal, hasTrackedStock } from '../stock/stockModel'
 
 export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplicate, onStockChange, onImagesChange, onAddToCart, layout = 'default' }) {
   const { profile } = useAuth()
@@ -69,15 +70,15 @@ export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplic
     return () => window.clearTimeout(timeout)
   }, [imageUndo])
 
-  const hasStock = product.stock !== null && product.stock !== undefined
+  const stockTotal = getStockTotal(product)
+  const hasStock = hasTrackedStock(product)
   const lowStock =
     hasStock && product.lowStockThreshold !== null && product.lowStockThreshold !== undefined
-      ? Number(product.stock) <= Number(product.lowStockThreshold)
+      ? stockTotal <= Number(product.lowStockThreshold)
       : false
 
   const adjustStock = (delta) => {
-    const next = Math.max(0, Number(product.stock || 0) + delta)
-    onStockChange(product, next)
+    onStockChange(product, delta)
   }
 
   if (layout === 'modal') {
@@ -187,24 +188,27 @@ export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplic
                   <div className="pdm-cart-actions">
                     <button
                       type="button"
-                      className={`btn btn-primary add-cart-btn pdm-add ${addToast ? 'add-cart-btn--success' : ''}`}
+                      className={`pdm-add ${addToast ? 'is-success' : ''}`}
                       onClick={() => {
                         onAddToCart(product, selectedTier, addQty)
                         setAddToast(true)
                       }}
                       disabled={!pricing}
                       title={!pricing ? priceTooltip : undefined}
+                      aria-label={addToast ? 'เพิ่มลงตะกร้าแล้ว' : 'เพิ่มลงตะกร้า'}
                       aria-live="polite"
                     >
-                      {addToast ? '✓ เพิ่มลงตะกร้าแล้ว' : '+ เพิ่มลงตะกร้า'}
+                      {addToast
+                        ? <Icon name="check" size={20} />
+                        : <span className="pdm-add-cart-icon"><Icon name="shopping-cart" size={20} /><Icon name="plus" size={10} /></span>}
                     </button>
-                    {!pricing && canEdit && (
-                      <button type="button" className="btn btn-primary pdm-set-price" onClick={() => onEdit(product)}>
-                        ตั้งราคา
-                      </button>
-                    )}
                   </div>
                 </div>
+                {!pricing && canEdit && (
+                  <button type="button" className="btn btn-primary pdm-set-price" onClick={() => onEdit(product)}>
+                    ตั้งราคา
+                  </button>
+                )}
                 {!pricing && <p className="pdm-cart-reason">{priceTooltip}จึงเพิ่มลงตะกร้าได้</p>}
               </div>
             )}
@@ -381,7 +385,7 @@ export default function ProductDetailPanel({ product, onEdit, onDelete, onDuplic
       {hasStock && (
         <div className={`stock-row ${lowStock ? 'low' : ''}`}>
           <span>
-            {lowStock && '⚠️ '}สต็อกคงเหลือ: {product.stock} {product.levels?.at(-1)?.unitName}
+            {lowStock && '⚠️ '}สต็อกคงเหลือ: {stockTotal} {product.levels?.at(-1)?.unitName}
           </span>
           {canEdit && (
             <div className="stock-buttons">

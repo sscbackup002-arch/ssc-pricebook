@@ -54,44 +54,53 @@ export default function UnitTierEditor({ levels, onChange, savedUnits }) {
         const isBase = i === 0
         return (
           <div className="tier-row" key={lvl.id}>
-            <PortalPicker
-              label="เลือกหน่วยนับ"
-              placeholder="เลือกหน่วยนับ"
-              options={unitOptions}
-              value={lvl.unitName}
-              onChange={(unitName) => update(lvl.id, { unitName })}
-              allowAdd
-              onAddOption={handleQuickAddUnit}
-              addLabel="เพิ่มหน่วย"
-            />
-            <div className="tier-price-input">
-              <span className="prefix">฿</span>
-              <input
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="0.01"
-                placeholder="0"
-                value={lvl.price}
-                onChange={(e) => update(lvl.id, { price: e.target.value })}
+            <div className="tier-unit-field">
+              <span className="tier-cell-label">หน่วย</span>
+              <PortalPicker
+                label="เลือกหน่วยนับ"
+                placeholder="เลือกหน่วยนับ"
+                options={unitOptions}
+                value={lvl.unitName}
+                onChange={(unitName) => update(lvl.id, { unitName })}
+                allowAdd
+                onAddOption={handleQuickAddUnit}
+                addLabel="เพิ่มหน่วย"
               />
             </div>
-            {!isBase ? (
-              <input
-                type="number"
-                inputMode="numeric"
-                min="1"
-                step="1"
-                placeholder="จำนวน"
-                value={lvl.qtyToNext}
-                onChange={(e) => update(lvl.id, { qtyToNext: e.target.value })}
-              />
-            ) : (
-              <span className="muted small base-tag">หน่วยฐาน</span>
-            )}
+            <div className="tier-price-field">
+              <span className="tier-cell-label">ราคา (บาท)</span>
+              <div className="tier-price-input">
+                <span className="prefix">฿</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  placeholder="0"
+                  value={lvl.price}
+                  onChange={(e) => update(lvl.id, { price: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="tier-quantity-field">
+              <span className="tier-cell-label">เท่ากับกี่หน่วยด้านบน</span>
+              {!isBase ? (
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  step="1"
+                  placeholder="จำนวน"
+                  value={lvl.qtyToNext}
+                  onChange={(e) => update(lvl.id, { qtyToNext: e.target.value })}
+                />
+              ) : (
+                <span className="muted small base-tag">หน่วยฐาน</span>
+              )}
+            </div>
             <button
               type="button"
-              className="icon-btn danger"
+              className="icon-btn danger tier-remove"
               onClick={() => remove(lvl.id)}
               disabled={levels.length <= 1}
               title="ลบหน่วยนี้"

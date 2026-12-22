@@ -88,7 +88,7 @@ export default function StaffManager({ onOpenActivityLog }) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
-  const [form, setForm] = useState({ name: '', pin: '', role: 'editor', active: true })
+  const [form, setForm] = useState({ name: '', pin: '', role: 'editor', active: true, warehouseAccess: false, canProxy: false })
   const [formErrors, setFormErrors] = useState({})
   const [saving, setSaving] = useState(false)
   const [showPin, setShowPin] = useState(false)
@@ -132,14 +132,14 @@ export default function StaffManager({ onOpenActivityLog }) {
   }, [filter, search, staff])
 
   const openCreate = () => {
-    setForm({ name: '', pin: '', role: 'editor', active: true })
+    setForm({ name: '', pin: '', role: 'editor', active: true, warehouseAccess: false, canProxy: false })
     setFormErrors({})
     setShowPin(false)
     setDialog({ type: 'create' })
   }
 
   const openEdit = (item) => {
-    setForm({ name: item.name || '', pin: '', role: item.role, active: isActive(item) })
+    setForm({ name: item.name || '', pin: '', role: item.role, active: isActive(item), warehouseAccess: item.warehouseAccess === true, canProxy: item.canProxy === true })
     setFormErrors({})
     setShowPin(false)
     setDangerOpen(false)
@@ -211,11 +211,15 @@ export default function StaffManager({ onOpenActivityLog }) {
         if (selected.name !== name) changes.push('เปลี่ยนชื่อ')
         if (selected.role !== form.role) changes.push(`สิทธิ์ ${ROLE_LABEL[form.role] || form.role}`)
         if (isActive(selected) !== nextActive) changes.push(nextActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน')
+        if ((selected.warehouseAccess === true) !== form.warehouseAccess) changes.push(form.warehouseAccess ? 'อนุญาตจัดการคลังสินค้า' : 'ยกเลิกสิทธิ์จัดการคลังสินค้า')
+        if ((selected.canProxy === true) !== form.canProxy) changes.push(form.canProxy ? 'อนุญาตทำรายการแทนพนักงาน' : 'ยกเลิกสิทธิ์ทำรายการแทนพนักงาน')
 
         if (pinChanged) {
           await setDoc(doc(db, 'staff', newPin), {
             name,
             role: form.role,
+            warehouseAccess: form.warehouseAccess,
+            canProxy: form.canProxy,
             active: true,
             createdAt: serverTimestamp()
           })
@@ -225,7 +229,9 @@ export default function StaffManager({ onOpenActivityLog }) {
           await updateDoc(doc(db, 'staff', selected.pin), {
             name,
             role: form.role,
-            active: nextActive
+            active: nextActive,
+            warehouseAccess: form.warehouseAccess,
+            canProxy: form.canProxy
           })
         }
         await logActivity({
@@ -239,6 +245,8 @@ export default function StaffManager({ onOpenActivityLog }) {
         await setDoc(doc(db, 'staff', newPin), {
           name,
           role: form.role,
+          warehouseAccess: form.warehouseAccess,
+          canProxy: form.canProxy,
           active: true,
           createdAt: serverTimestamp()
         })
@@ -405,6 +413,7 @@ export default function StaffManager({ onOpenActivityLog }) {
                   <span className="staff-avatar" aria-hidden="true">{(item.name || '?').trim().charAt(0).toLocaleUpperCase('th')}</span>
                   <span className="staff-row-name">{item.name || '(ไม่มีชื่อ)'}{ownAccount ? ' (คุณ)' : ''}</span>
                   <span className={`staff-role-chip staff-role-${item.role}`}>{ROLE_LABEL[item.role] || item.role}</span>
+                  {item.warehouseAccess === true && <span className="staff-role-chip">จัดการคลัง</span>}
                   <span className={`staff-status-dot${isActive(item) ? ' active' : ''}`} aria-label={isActive(item) ? 'ใช้งานอยู่' : 'ปิดใช้งาน'} />
                   {!isActive(item) && <span className="staff-inactive-label">ปิดใช้งาน</span>}
                   <Icon name="chevron-right" size={18} className="staff-row-chevron" />
@@ -474,6 +483,23 @@ export default function StaffManager({ onOpenActivityLog }) {
               disabled={Boolean(isSelf || protectsLastAdmin)}
               disabledReason={isSelf ? 'เปลี่ยนสิทธิ์บัญชีที่กำลังใช้งานไม่ได้' : protectsLastAdmin ? 'ต้องเหลือผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' : ''}
             />
+
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={form.warehouseAccess}
+                onChange={(event) => updateForm('warehouseAccess', event.target.checked)}
+              />
+              <span>อนุญาตให้จัดการคลังสินค้าและบันทึกรายการแทนพนักงาน</span>
+            </label>
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={form.canProxy}
+                onChange={(event) => updateForm('canProxy', event.target.checked)}
+              />
+              <span>อนุญาตทำรายการแทนพนักงานคนอื่นและบันทึกเครดิตให้ผู้ทำจริง</span>
+            </label>
 
             {dialog.type === 'edit' && (
               <>

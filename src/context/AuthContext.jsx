@@ -29,36 +29,57 @@ export function AuthProvider({ children }) {
       return
     }
     const ref = doc(db, 'sessions', user.uid)
-    const unsub = onSnapshot(
+    let staffUnsub = null
+    const unsubscribeSession = onSnapshot(
       ref,
-      async (snap) => {
-        try {
-          if (!snap.exists()) {
-            setProfile(null)
-            return
-          }
-          const session = snap.data()
-          const staffSnap = await getDoc(doc(db, 'staff', session.pin))
-          const staff = staffSnap.exists() ? staffSnap.data() : null
-          if (!staff || staff.active === false || staff.role !== session.role) {
-            await deleteDoc(ref).catch(() => {})
-            setProfile(null)
-            setError('เซสชันหมดอายุ กรุณาใส่ PIN ใหม่')
-            return
-          }
-          setError('')
-          setProfile({ ...session, name: staff.name || session.name || '', role: staff.role })
-        } catch (error) {
+      (snap) => {
+        staffUnsub?.()
+        staffUnsub = null
+        if (!snap.exists()) {
           setProfile(null)
-          setError('เซสชันไม่พร้อมใช้งาน กรุณาใส่ PIN ใหม่')
+          return
         }
+        const session = snap.data()
+        staffUnsub = onSnapshot(
+          doc(db, 'staff', session.pin),
+          (staffSnap) => {
+            if (!staffSnap.exists()) {
+              deleteDoc(ref).catch(() => {})
+              setProfile(null)
+              setError('เซสชันหมดอายุ กรุณาใส่ PIN ใหม่')
+              return
+            }
+            const staff = staffSnap.data()
+            if (staff.active === false || staff.role !== session.role) {
+              deleteDoc(ref).catch(() => {})
+              setProfile(null)
+              setError('เซสชันหมดอายุ กรุณาใส่ PIN ใหม่')
+              return
+            }
+            setError('')
+            setProfile({
+              ...session,
+              name: staff.name || session.name || '',
+              role: staff.role,
+              warehouseAccess: staff.warehouseAccess === true,
+              canProxy: staff.canProxy === true
+            })
+          },
+          () => {
+            setProfile(null)
+            setError('เซสชันไม่พร้อมใช้งาน กรุณาใส่ PIN ใหม่')
+          }
+        )
       },
       () => {
         setProfile(null)
         setError('เซสชันหมดอายุ กรุณาใส่ PIN ใหม่')
       }
     )
-    return unsub
+    return () => {
+      unsubscribeSession()
+      staffUnsub?.()
+    }
   }, [user])
 
   const loginWithPin = async (pin) => {

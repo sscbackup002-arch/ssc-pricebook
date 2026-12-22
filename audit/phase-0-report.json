@@ -1,0 +1,127 @@
+{
+  "title": "UX/UI Audit - Phase 0",
+  "createdAt": "2026-12-22",
+  "status": "read_only_completed_with_access_limitations",
+  "scope": {
+    "sourceReviewed": true,
+    "productionAdminScreensReviewed": [
+      "product list",
+      "product details",
+      "bulk price tool",
+      "product edit form",
+      "POS",
+      "order / goods-receipt forms and history",
+      "settings",
+      "account and staff manager"
+    ],
+    "localPublicShareReviewed": true,
+    "screensNotReachable": [
+      "stock management hub (no navigation item in production)",
+      "authenticated mobile layouts"
+    ]
+  },
+  "viewportChecks": {
+    "page": "public price list",
+    "widthsPx": [360, 390, 430, 768, 1024, 1280],
+    "result": "No horizontal overflow, clipped text, or broken buttons observed in the prior six-width check. The current local preview was rechecked at 360x740, 390x844, and 430px width.",
+    "notes": "Authenticated screens were not verified at mobile widths."
+  },
+  "findings": [
+    {
+      "id": "admin-deployment-mismatch",
+      "severity": "blocks_audit",
+      "status": "verified",
+      "area": "admin navigation / stock / settings / goods receipt",
+      "evidence": "After admin re-login, production still showed only Products, Cart, Documents, Settings, and Account; no Stock item. Production Settings also displayed separate “ปรับราคาหลายรายการ”, image-management, and image-fit entries, while checked-out SettingsPage groups the workflow under “จัดการรายละเอียดสินค้า”. The production goods-receipt form showed “ชื่อลูกค้า” where the checked-out source uses “ชื่อผู้ขาย / Supplier”.",
+      "impact": "The deployed admin workflow differs from the source under audit, and the stock-management hub cannot be reached from the production UI.",
+      "recommendation": "Confirm the deployed commit/build and role permissions; retest after production matches the intended source.",
+      "source": [
+        "src/App.jsx:108-120",
+        "src/App.jsx:191-194",
+        "src/components/SettingsPage.jsx:65-67",
+        "src/components/SettingsPage.jsx:370-373",
+        "src/components/OrderDocumentsPage.jsx:565-568"
+      ]
+    },
+    {
+      "id": "small-global-controls-and-type",
+      "severity": "medium",
+      "status": "verified_in_source_and_observed",
+      "area": "touch targets and readability",
+      "evidence": "Compact-density rules set buttons to a 36px minimum height, inputs to 0.9rem, and navigation labels to 0.66rem. The public search field measured 42px high in the earlier viewport check.",
+      "impact": "Several touch targets are below the 44px mobile guideline, and small labels are harder to read on phones.",
+      "recommendation": "Raise interactive controls to at least 44px and keep supporting text at readable sizes, checking compact layouts for collisions.",
+      "source": ["src/index.css:3831-3903", "src/components/PublicPriceList.jsx:43-50"]
+    },
+    {
+      "id": "unit-price-terminology",
+      "severity": "low",
+      "status": "verified",
+      "area": "product form and price display",
+      "evidence": "The interface mixes “หน่วยฐาน” and “Step” with “ระดับราคา”; the base unit is labeled generically instead of showing the product's actual smallest unit.",
+      "impact": "Staff may misunderstand which unit a price or stock quantity refers to.",
+      "recommendation": "Use the agreed Thai terminology consistently and show the actual base-unit name where the product context is available.",
+      "source": [
+        "src/components/UnitTierEditor.jsx:47-119",
+        "src/components/ProductForm.jsx:267-279",
+        "src/components/PriceLadder.jsx:4-31",
+        "src/components/BulkPriceTool.jsx:724-749"
+      ]
+    },
+    {
+      "id": "bulk-price-scope-and-help",
+      "severity": "medium",
+      "status": "verified_in_production_session",
+      "area": "bulk price tool",
+      "evidence": "The category/manual scope controls render as radio inputs inside vertically stacked field labels; the production view showed the radio above its label. The help content is a long paragraph with low visual emphasis.",
+      "impact": "The selected mode is harder to scan and the price-adjustment rules are difficult to read quickly.",
+      "recommendation": "Use a two-option segmented control and keep detailed instructions behind a clearly readable help disclosure.",
+      "source": ["src/components/BulkPriceTool.jsx:526-534", "src/components/BulkPriceTool.jsx:746-749"]
+    },
+    {
+      "id": "stock-table-mobile-width",
+      "severity": "low",
+      "status": "source_only_not_runtime_verified",
+      "area": "stock management",
+      "evidence": "The stock table has an 860px minimum width inside an overflow container; the operation form does collapse to one column on small screens.",
+      "impact": "On phones, staff must horizontally scroll the stock table to see all columns.",
+      "recommendation": "Validate on a logged-in phone viewport; consider a compact row/card layout or make horizontal scrolling and key columns clearer.",
+      "source": [
+        "src/index.css:7585-7634",
+        "src/index.css:7735-7743",
+        "src/index.css:8417-8419"
+      ]
+    },
+    {
+      "id": "document-date-restored-from-browser-storage",
+      "severity": "medium",
+      "status": "observed_needs_confirmation",
+      "area": "order and goods-receipt forms",
+      "evidence": "The production form displayed 2026-09-29 16:33 while the application header displayed 22/12/2569. Source initializes issuedAt from localStorage before using the current date, and persists it between visits; the displayed value may therefore be an old draft rather than a default-date calculation.",
+      "impact": "A user may issue a new document with an unintended past date if the restored value is not noticed.",
+      "recommendation": "Confirm whether date persistence is intentional; visibly identify a restored draft date or default new documents to the current date without silently reusing stale values.",
+      "source": [
+        "src/components/OrderDocumentsPage.jsx:55-57",
+        "src/components/OrderDocumentsPage.jsx:79-84",
+        "src/components/OrderDocumentsPage.jsx:111-116"
+      ]
+    }
+  ],
+  "runtimeNotes": [
+    "The production admin session was re-established by the user. The stock-management hub remained absent from the production navigation.",
+    "The POS opened with an empty cart; quote saving was disabled until products were added. QR payment was disabled because no bank/PromptPay account was configured. No cart or payment action was performed.",
+    "The staff manager showed 12 active employees and role filters; employee records and PIN/permission details were not opened.",
+    "The document history exposed view/export, cancel/return-stock, and delete controls. None were activated.",
+    "No product, price, stock, order, or account data was saved, changed, or deleted during this audit.",
+    "A local public-share browser reported a resource name-resolution error; the failing resource could not be identified from the available UI, so it is not classified as a confirmed application defect."
+  ],
+  "limitations": [
+    "The production stock-management hub remains unverified because it is not reachable from the authenticated production navigation.",
+    "Authenticated mobile layouts remain unverified; only public-share layouts were checked at mobile and desktop widths.",
+    "Screenshots were inspected inline, but screenshot files could not be exported to the workspace through the available read-only UI workflow."
+  ],
+  "changesMade": {
+    "applicationSource": false,
+    "productionData": false
+  }
+}

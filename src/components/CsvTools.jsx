@@ -8,6 +8,7 @@ import { buildHeaderMap, hasRequiredColumns, rowFromRaw } from '../utils/importP
 import { collectNewCategoryEntries, collectNewNames, unitsOf } from '../utils/productTaxonomy'
 import ImportPreviewModal from './ImportPreviewModal'
 import { smartParseFile } from '../utils/smartImporter'
+import { buildStockFields, getStockSplit, hasTrackedStock } from '../stock/stockModel'
 
 function levelsToRowFields(levels, maxLevels) {
   const row = {}
@@ -28,6 +29,13 @@ function groupRows(rows) {
     size: row.size,
     category: row.category,
     note: row.note,
+    supplierName: row.supplierName,
+    supplierCode: row.supplierCode,
+    stockShelf: row.stockShelf,
+    stockWarehouse: row.stockWarehouse,
+    lowStockThreshold: row.lowStockThreshold,
+    shelfThreshold: row.shelfThreshold,
+    warehouseThreshold: row.warehouseThreshold,
     levels: row.levels,
     variants: []
   }))
@@ -38,7 +46,14 @@ function productToRows(product, maxLevels) {
     รหัสสินค้า: product.code || '',
     ชื่อสินค้า: product.name || '',
     หมวดหมู่: product.category || '',
-    หมายเหตุ: product.note || ''
+    หมายเหตุ: product.note || '',
+    ชื่อผู้จัดจำหน่าย: product.supplierName || '',
+    รหัสผู้จัดจำหน่าย: product.supplierCode || '',
+    สต็อกหน้าชั้น: product.stockShelf ?? '',
+    สต็อกโกดัง: product.stockWarehouse ?? '',
+    เกณฑ์สต็อกขั้นต่ำ: product.lowStockThreshold ?? '',
+    เกณฑ์หน้าชั้น: product.shelfThreshold ?? '',
+    เกณฑ์โกดัง: product.warehouseThreshold ?? ''
   }
   if (product.variants?.length) {
     return product.variants.map((v) => ({
@@ -187,8 +202,13 @@ export default function CsvTools({ units, categories }) {
       let count = 0
       for (const product of products) {
         if (controller.signal.aborted) return
+        const split = getStockSplit(product)
+        const stockFields = hasTrackedStock(product)
+          ? buildStockFields(split.stockShelf, split.stockWarehouse)
+          : { stock: null, stockShelf: null, stockWarehouse: null, shelfStock: null, warehouseStock: null }
         await addDoc(collection(db, 'products'), {
           ...product,
+          ...stockFields,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         })

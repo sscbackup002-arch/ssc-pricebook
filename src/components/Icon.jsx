@@ -22,6 +22,7 @@ const paths = {
   clean: <><path d="M3 12h4l2 8 4-16 2 8h6" /><path d="M4 4h3m10 16h3" /></>,
   delete: <><path d="M4 7h16m-2 0-.8 13H6.8L6 7m4 0V4h4v3m-3 4v5m4-5v5" /></>,
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-8h.01" /></>,
+  check: <path d="m5 12 4 4L19 6" />,
   close: <><path d="m18 6-12 12M6 6l12 12" /></>,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
   search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,

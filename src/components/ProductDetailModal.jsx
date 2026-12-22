@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import ProductDetailPanel from './ProductDetailPanel'
 import Icon from './Icon'
+import { getStockTotal, hasTrackedStock } from '../stock/stockModel'
 
 export default function ProductDetailModal({ product, onClose, onEdit, onDelete, onDuplicate, onStockChange, onImagesChange, onAddToCart }) {
   useEffect(() => {
@@ -14,17 +15,18 @@ export default function ProductDetailModal({ product, onClose, onEdit, onDelete,
   if (!product) return null
 
   const categories = [product.category, product.subCategory].filter(Boolean)
-  const hasStock = product.stock !== null && product.stock !== undefined
+  const stockTotal = getStockTotal(product)
+  const hasStock = hasTrackedStock(product)
   const lowStock =
     hasStock && product.lowStockThreshold !== null && product.lowStockThreshold !== undefined
-      ? Number(product.stock) <= Number(product.lowStockThreshold)
+      ? stockTotal <= Number(product.lowStockThreshold)
       : false
   const rawBaseUnit = product.levels?.at(-1)?.unitName?.trim() || ''
   const baseUnit = rawBaseUnit || 'ไม่ระบุหน่วย'
   const metaParts = [
     categories.length ? categories.join(' › ') : '',
     product.code ? `รหัส ${product.code}` : '',
-    hasStock ? `คงเหลือ ${product.stock} ${baseUnit}` : ''
+    hasStock ? `คงเหลือ ${stockTotal} ${baseUnit}` : ''
   ].filter(Boolean)
   const metaLine = metaParts.join(' · ')
 

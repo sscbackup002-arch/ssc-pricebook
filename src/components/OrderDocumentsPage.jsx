@@ -19,6 +19,7 @@ import { jsPDF } from 'jspdf'
 import DocumentTemplate from './DocumentTemplate'
 import { tierPricing } from '../utils/tierPricing'
 import { canvasToBlob, captureA4Document, fitCanvasOnA4 } from '../utils/documentExport'
+import { buildStockFields, getStockSplit, receiveStockIntoWarehouse, restoreStockAllocation } from '../stock/stockModel'
 
 // คืนระดับราคาทั้งหมดของสินค้า (รวมทุกเบอร์/ไซซ์) เพื่อให้เลือกระดับราคาได้หลังเพิ่มเข้าบิลแล้วด้วย
 // สินค้าที่ยังไม่เคยตั้งหน่วย/ราคาไว้เลย จะได้หน่วยกลาง "หน่วย" ราคา 0 แทน เพื่อไม่ให้สั่งซื้อ/รับเข้าสต็อกไม่ได้
@@ -432,12 +433,23 @@ export default function OrderDocumentsPage() {
     try {
       const receiptRef = doc(collection(db, 'goods_receipts'))
       await runTransaction(db, async (tx) => {
-        const refs = items.map((item) => doc(db, 'products', item.productId))
+        const receivedByProduct = new Map()
+        items.forEach((item) => {
+          receivedByProduct.set(item.productId, (receivedByProduct.get(item.productId) || 0) + item.qty * item.baseUnitsPerUnit)
+        })
+        const productIds = [...receivedByProduct.keys()]
+        const refs = productIds.map((productId) => doc(db, 'products', productId))
         const snapshots = await Promise.all(refs.map((ref) => tx.get(ref)))
         snapshots.forEach((snapshot, index) => {
-          if (!snapshot.exists()) throw new Error(`ไม่พบสินค้า: ${items[index].name}`)
-          const current = Number(snapshot.data().stock ?? 0)
-          tx.update(refs[index], { stock: current + items[index].qty * items[index].baseUnitsPerUnit, updatedAt: serverTimestamp() })
+          if (!snapshot.exists()) throw new Error(`ไม่พบสินค้า: ${productIds[index]}`)
+          const received = receiveStockIntoWarehouse(
+            getStockSplit(snapshot.data()),
+            receivedByProduct.get(productIds[index])
+          )
+          tx.update(refs[index], {
+            ...buildStockFields(received.stockShelf, received.stockWarehouse),
+            updatedAt: serverTimestamp()
+          })
         })
         const number = `GRN-${new Date(issuedAt).toISOString().slice(0, 10).replaceAll('-', '')}-${receiptRef.id.slice(0, 5).toUpperCase()}`
         setDocumentNumber(number)
@@ -474,10 +486,30 @@ export default function OrderDocumentsPage() {
         const currentSale = await tx.get(saleRef)
         if (!currentSale.exists() || currentSale.data().status === 'cancelled') throw new Error('บิลถูกยกเลิกไปแล้ว')
         const stockItems = currentSale.data().stockDeducted === false ? [] : (currentSale.data().items || []).filter((item) => item.productId && item.baseUnitsPerUnit)
-        const refs = stockItems.map((item) => doc(db, 'products', item.productId))
+        const restoredByProduct = new Map()
+        stockItems.forEach((item) => {
+          const current = restoredByProduct.get(item.productId) || { shelf: 0, warehouse: 0 }
+          if (item.stockDeductedFromShelf !== undefined || item.stockDeductedFromWarehouse !== undefined) {
+            current.shelf += Number(item.stockDeductedFromShelf) || 0
+            current.warehouse += Number(item.stockDeductedFromWarehouse) || 0
+          } else {
+            current.warehouse += item.qty * item.baseUnitsPerUnit
+          }
+          restoredByProduct.set(item.productId, current)
+        })
+        const productIds = [...restoredByProduct.keys()]
+        const refs = productIds.map((productId) => doc(db, 'products', productId))
         const snapshots = await Promise.all(refs.map((ref) => tx.get(ref)))
         snapshots.forEach((snapshot, index) => {
-          if (snapshot.exists()) tx.update(refs[index], { stock: Number(snapshot.data().stock ?? 0) + stockItems[index].qty * stockItems[index].baseUnitsPerUnit, updatedAt: serverTimestamp() })
+          if (snapshot.exists()) {
+            const split = getStockSplit(snapshot.data())
+            const restored = restoredByProduct.get(productIds[index])
+            const nextStock = restoreStockAllocation(split, restored)
+            tx.update(refs[index], {
+              ...buildStockFields(nextStock.stockShelf, nextStock.stockWarehouse),
+              updatedAt: serverTimestamp()
+            })
+          }
         })
         tx.update(saleRef, { status: 'cancelled', cancelledAt: serverTimestamp(), cancelledByName: profile?.name || '' })
       })

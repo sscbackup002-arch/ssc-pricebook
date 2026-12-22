@@ -24,6 +24,7 @@ import { captureA4Document, fitCanvasOnA4 } from '../utils/documentExport'
 import { showToast } from '../utils/toast'
 import { useShopSettings } from '../utils/shopSettings'
 import { logActivity } from '../utils/activityLog'
+import { allocateStockDeduction, buildStockFields, getStockSplit, getStockTotal } from '../stock/stockModel'
 import PopupLayer from './PopupLayer'
 import PromptPayQrPopup from './PromptPayQrPopup'
 import Icon from './Icon'
@@ -395,7 +396,9 @@ export default function PosPage({ cart: sharedCart, onCartChange, cartCreatedAt,
     setSaveMsg('')
     try {
       const saleRef = doc(collection(db, 'sales'))
-      const saleItems = cart.map((it) => {
+      const saleWorkLogRef = doc(db, 'work_logs', `sale_close-${saleRef.id}`)
+      if (!isQuote && !profile?.pin) throw new Error('ไม่พบข้อมูลพนักงานสำหรับบันทึกการปิดการขาย')
+      let saleItems = cart.map((it) => {
         const baseUnitPrice = it.baseUnitPrice ?? Number(it.unitPrice ?? it.price ?? 0)
         const unitPrice = Number.isFinite(baseUnitPrice) ? baseUnitPrice : 0
         return {
@@ -417,16 +420,47 @@ export default function PosPage({ cart: sharedCart, onCartChange, cartCreatedAt,
         })
         const productRefs = [...stockDeductions.keys()].map((productId) => doc(db, 'products', productId))
         const productSnaps = await Promise.all(productRefs.map((ref) => tx.get(ref)))
-        const stockById = new Map(productSnaps.map((snap) => [snap.id, Number(snap.data()?.stock ?? 0)]))
+        const stockSplitById = new Map(productSnaps.map((snap) => [snap.id, getStockSplit(snap.data() || {})]))
+        const stockById = new Map(productSnaps.map((snap) => [snap.id, getStockTotal(snap.data() || {})]))
         stockDeductions.forEach((deduct, productId) => {
           if ((stockById.get(productId) ?? 0) < deduct) {
             const item = cart.find((entry) => entry.productId === productId)
             throw new Error(`สต็อกสินค้าไม่พอ: ${item?.name || productId}`)
           }
         })
-        stockDeductions.forEach((deduct, productId) => {
+        const remainingByProduct = new Map([...stockSplitById].map(([productId, split]) => [productId, { ...split }]))
+        const allocationByProduct = new Map()
+        saleItems = saleItems.map((item, index) => {
+          const cartItem = cart[index]
+          if (isQuote) return item
+          if (!cartItem.tracksStock || !cartItem.productId || !cartItem.baseUnitsPerUnit) {
+            return { ...item, stockDeductedFromShelf: 0, stockDeductedFromWarehouse: 0 }
+          }
+          const remaining = remainingByProduct.get(cartItem.productId)
+          const quantity = cartItem.qty * cartItem.baseUnitsPerUnit
+          const deduction = allocateStockDeduction(remaining, quantity)
+          remaining.stockShelf = deduction.stockShelf
+          remaining.stockWarehouse = deduction.stockWarehouse
+          const allocation = allocationByProduct.get(cartItem.productId) || { shelf: 0, warehouse: 0 }
+          allocation.shelf += deduction.deductedFromShelf
+          allocation.warehouse += deduction.deductedFromWarehouse
+          allocationByProduct.set(cartItem.productId, allocation)
+          return {
+            ...item,
+            stockDeductedFromShelf: deduction.deductedFromShelf,
+            stockDeductedFromWarehouse: deduction.deductedFromWarehouse
+          }
+        })
+        stockDeductions.forEach((_, productId) => {
           const ref = doc(db, 'products', productId)
-          tx.update(ref, { stock: (stockById.get(productId) ?? 0) - deduct, updatedAt: serverTimestamp() })
+          const split = stockSplitById.get(productId)
+          const allocation = allocationByProduct.get(productId) || { shelf: 0, warehouse: 0 }
+          const stockShelf = split.stockShelf - allocation.shelf
+          const stockWarehouse = split.stockWarehouse - allocation.warehouse
+          tx.update(ref, {
+            ...buildStockFields(stockShelf, stockWarehouse),
+            updatedAt: serverTimestamp()
+          })
         })
         tx.set(saleRef, {
           number: `SO-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${saleRef.id.slice(0, 5).toUpperCase()}`,
@@ -444,6 +478,27 @@ export default function PosPage({ cart: sharedCart, onCartChange, cartCreatedAt,
           soldByRole: profile?.role || '',
           ...(payment ? { paymentMethod: payment.paymentMethod, paidAmount: payment.paidAmount, paymentAccountLabel: payment.paymentAccountLabel || '' } : {})
         })
+        if (!isQuote) {
+          tx.set(saleWorkLogRef, {
+            type: 'sale_close',
+            staffPin: profile.pin,
+            staffName: profile.name || '',
+            recordedByPin: profile.pin,
+            recordedByName: profile.name || '',
+            proxy: false,
+            docNo: saleRef.id,
+            items: saleItems.map((item) => ({
+              productId: item.productId,
+              name: item.name,
+              quantity: item.qty,
+              unit: item.unitName || 'หน่วย',
+              value: Number(item.price) || 0
+            })),
+            totalValue: total,
+            status: 'confirmed',
+            createdAt: serverTimestamp()
+          })
+        }
       })
 
       setLastReceipt({ number: `SO-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${saleRef.id.slice(0, 5).toUpperCase()}`, items: saleItems, total, customerName, customerPhone, orderNote, createdAt: new Date(), soldByName: profile?.name || '', documentKind, includePromptPayQr: isQuote && attachQr })

@@ -79,7 +79,10 @@ export default function ImageCropEditor({
   onCancel,
   onSetCover,
   isCover = false,
-  title = 'ปรับภาพสินค้า'
+  title = 'ปรับภาพสินค้า',
+  inline = false,
+  onPrimaryAction,
+  primaryActionId
 }) {
   const [baseSource, setBaseSource] = useState(null)
   const [workingSource, setWorkingSource] = useState(null)
@@ -89,6 +92,7 @@ export default function ImageCropEditor({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const stageRef = useRef(null)
+  const inlineHeadingRef = useRef(null)
   const baseCanvasRef = useRef(null)
   const pointers = useRef(new Map())
   const gesture = useRef(null)
@@ -155,6 +159,10 @@ export default function ImageCropEditor({
   }, [baseSource, activeRotation])
 
   useEffect(() => () => window.clearTimeout(wheelTimeout.current), [])
+
+  useEffect(() => {
+    if (inline) inlineHeadingRef.current?.focus({ preventScroll: true })
+  }, [inline, file])
 
   const previewUrl = useMemo(() => {
     if (!workingSource || !current) return ''
@@ -300,6 +308,17 @@ export default function ImageCropEditor({
     }
   }
 
+  const confirmRef = useRef(confirm)
+  confirmRef.current = confirm
+  useEffect(() => {
+    if (!inline || !onPrimaryAction || !primaryActionId) return
+    onPrimaryAction(primaryActionId, {
+      label: busy ? 'กำลังเตรียมรูป...' : 'ยืนยันรูปนี้',
+      disabled: busy || !previewUrl,
+      onClick: () => confirmRef.current()
+    })
+  }, [inline, onPrimaryAction, primaryActionId, busy, previewUrl])
+
   const setCover = async () => {
     if (!onSetCover || !workingSource || !current) return
     setBusy(true)
@@ -315,23 +334,8 @@ export default function ImageCropEditor({
     }
   }
 
-  return (
-    <PopupLayer
-      title={title}
-      description="ลากเพื่อจัดตำแหน่ง · ใช้สองนิ้ว ล้อเมาส์ หรือแถบซูม"
-      onClose={busy ? undefined : onCancel}
-      className="image-crop-popup"
-      footer={(
-        <div className="image-crop-footer">
-          {onSetCover && !isCover && <button type="button" className="btn btn-secondary" onClick={setCover} disabled={busy}><Icon name="star" size={16} /> ตั้งเป็นภาพหลัก</button>}
-          <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={busy}>ยกเลิก</button>
-          <button type="button" className="btn btn-primary" onClick={confirm} disabled={busy || !previewUrl}>
-            {busy ? 'กำลังเตรียมรูป...' : 'ยืนยันรูปนี้'}
-          </button>
-        </div>
-      )}
-    >
-      <div className="image-crop-editor">
+  const editorContent = (
+    <div className="image-crop-editor">
         <div
           ref={stageRef}
           className="image-crop-stage"
@@ -388,7 +392,47 @@ export default function ImageCropEditor({
             <div><span>กรอบใน modal</span><img src={previewUrl} alt="ตัวอย่างในกรอบ modal สินค้า" width="120" height="120" /></div>
           </div>
         )}
-      </div>
+    </div>
+  )
+  const footer = (
+    <div className={`image-crop-footer ${inline ? 'image-crop-inline-footer' : ''}`}>
+      {onSetCover && !isCover && <button type="button" className="btn btn-secondary" onClick={setCover} disabled={busy}><Icon name="star" size={16} /> ตั้งเป็นภาพหลัก</button>}
+      <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={busy}>ยกเลิก</button>
+      {(!inline || !onPrimaryAction) && (
+        <button type="button" className="btn btn-primary" onClick={confirm} disabled={busy || !previewUrl}>
+          {busy ? 'กำลังเตรียมรูป...' : 'ยืนยันรูปนี้'}
+        </button>
+      )}
+    </div>
+  )
+
+  if (inline) {
+    return (
+      <section className="image-crop-inline" aria-label={title}>
+        <div className="image-crop-inline-header">
+          <div>
+            <h3 ref={inlineHeadingRef} tabIndex={-1}>{title}</h3>
+            <p>ลากเพื่อจัดตำแหน่ง · ใช้สองนิ้ว ล้อเมาส์ หรือแถบซูม</p>
+          </div>
+          <button type="button" className="icon-btn" onClick={onCancel} disabled={busy} aria-label="ยกเลิกการแก้ไขภาพ">
+            <Icon name="close" />
+          </button>
+        </div>
+        {editorContent}
+        {footer}
+      </section>
+    )
+  }
+
+  return (
+    <PopupLayer
+      title={title}
+      description="ลากเพื่อจัดตำแหน่ง · ใช้สองนิ้ว ล้อเมาส์ หรือแถบซูม"
+      onClose={busy ? undefined : onCancel}
+      className="image-crop-popup"
+      footer={footer}
+    >
+      {editorContent}
     </PopupLayer>
   )
 }

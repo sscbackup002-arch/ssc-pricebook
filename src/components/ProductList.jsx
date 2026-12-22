@@ -7,6 +7,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   updateDoc,
   writeBatch
@@ -22,6 +23,7 @@ import { useAuth } from '../context/AuthContext'
 import { logActivity } from '../utils/activityLog'
 import { syncPublicProductMirror } from '../utils/publicProductMirror'
 import { collectNewCategoryEntries, collectNewNames, uniqueByName, unitsOf } from '../utils/productTaxonomy'
+import { buildStockFields, getStockSplit, getStockTotal, hasTrackedStock } from '../stock/stockModel'
 
 const MAX_BULK_SELECTION = 1000
 const BULK_BATCH_SIZE = 400
@@ -80,8 +82,8 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
   }, [])
 
   const isLowStock = (p) =>
-    p.stock !== null && p.stock !== undefined && p.lowStockThreshold !== null && p.lowStockThreshold !== undefined
-      ? Number(p.stock) <= Number(p.lowStockThreshold)
+    hasTrackedStock(p) && p.lowStockThreshold !== null && p.lowStockThreshold !== undefined
+      ? getStockTotal(p) <= Number(p.lowStockThreshold)
       : false
 
   const lowStockCount = useMemo(() => products.filter(isLowStock).length, [products])
@@ -186,13 +188,41 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
           changedByRole: profile?.role || ''
         })
       }
-      await updateDoc(doc(db, 'products', editing.id), { ...data, updatedAt: serverTimestamp() })
+      const originalSplit = getStockSplit(editing)
+      const requestedSplit = getStockSplit(data)
+      const stockChanged =
+        hasTrackedStock(editing) !== hasTrackedStock(data) ||
+        originalSplit.stockShelf !== requestedSplit.stockShelf ||
+        originalSplit.stockWarehouse !== requestedSplit.stockWarehouse
+      const updates = { ...data }
+      delete updates.stock
+      delete updates.stockShelf
+      delete updates.stockWarehouse
+      delete updates.shelfStock
+      delete updates.warehouseStock
+      updates.updatedAt = serverTimestamp()
+      if (stockChanged) {
+        Object.assign(updates, hasTrackedStock(data)
+          ? buildStockFields(requestedSplit.stockShelf, requestedSplit.stockWarehouse)
+          : { stock: null, stockShelf: null, stockWarehouse: null, shelfStock: null, warehouseStock: null })
+      }
+      const productRef = doc(db, 'products', editing.id)
+      await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(productRef)
+        if (!snapshot.exists()) throw new Error('ไม่พบสินค้าในระบบ')
+        transaction.update(productRef, updates)
+      })
       await syncPublicProductMirror(editing.id, data)
       await syncNewTaxonomy(data)
       await logActivity({ action: 'update', entityType: 'product', entityName: data.name, profile })
     } else {
+      const newProductSplit = getStockSplit(data)
+      const newProductStock = hasTrackedStock(data)
+        ? buildStockFields(newProductSplit.stockShelf, newProductSplit.stockWarehouse)
+        : { stock: null, stockShelf: null, stockWarehouse: null, shelfStock: null, warehouseStock: null }
       const ref = await addDoc(collection(db, 'products'), {
         ...data,
+        ...newProductStock,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       })
@@ -237,14 +267,30 @@ export default function ProductList({ savedUnits, savedCategories, addSignal, on
     setEditing({ id: ref.id, ...rest, name: `${product.name} (สำเนา)`, shareEnabled: false })
   }
 
-  const handleStockChange = async (product, newStock) => {
-    await updateDoc(doc(db, 'products', product.id), { stock: newStock, updatedAt: serverTimestamp() })
+  const handleStockChange = async (product, delta) => {
+    const productRef = doc(db, 'products', product.id)
+    let previousStock = 0
+    let nextStock = 0
+    await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(productRef)
+      if (!snapshot.exists()) throw new Error('ไม่พบสินค้าในระบบ')
+      const current = snapshot.data()
+      const split = getStockSplit(current)
+      previousStock = getStockTotal(current)
+      nextStock = Math.max(0, previousStock + delta)
+      const stockShelf = Math.min(nextStock, Math.max(0, split.stockShelf))
+      const stockWarehouse = nextStock - stockShelf
+      transaction.update(productRef, {
+        ...buildStockFields(stockShelf, stockWarehouse),
+        updatedAt: serverTimestamp()
+      })
+    })
     await logActivity({
       action: 'stock_change',
       entityType: 'product',
       entityName: product.name,
       profile,
-      details: `${product.stock ?? 0} → ${newStock}`
+      details: `${previousStock} → ${nextStock}`
     })
   }
 

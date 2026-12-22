@@ -15,6 +15,7 @@ const PublicPriceList = lazy(() => import('./components/PublicPriceList'))
 const OrderDocumentsPage = lazy(() => import('./components/OrderDocumentsPage'))
 const StaffManager = lazy(() => import('./components/StaffManager'))
 const ActivityLogPage = lazy(() => import('./components/ActivityLogPage'))
+const StockManagement = lazy(() => import('./stock/StockHub'))
 
 const today = new Date()
 const WEEKDAY = today.toLocaleDateString('th-TH', { weekday: 'long' })
@@ -104,6 +105,10 @@ export default function App() {
 
   const showSplash = !isPublicView && (user === undefined || profile === undefined || user === null)
   const showPinLogin = !isPublicView && !showSplash && !profile
+  const role = profile?.role || 'guest'
+  const canEdit = role === 'admin' || role === 'editor'
+  const isAdmin = role === 'admin'
+  const canManageStock = canEdit || profile?.warehouseAccess === true
 
   const navItems = [
     { id: 'products', label: 'สินค้า', icon: 'tag' },
@@ -112,15 +117,16 @@ export default function App() {
     { id: 'settings', label: 'ตั้งค่า', icon: 'sliders' },
     { id: 'account', label: 'บัญชี', icon: 'user' }
   ]
+  if (canManageStock) navItems.splice(3, 0, { id: 'stock', label: 'คลังสินค้า', icon: 'store' })
 
   const handleAdd = () => {
     setTab('products')
     setAddSignal((s) => s + 1)
   }
 
-  const role = profile?.role || 'guest'
-  const canEdit = role === 'admin' || role === 'editor'
-  const isAdmin = role === 'admin'
+  useEffect(() => {
+    if (!canManageStock && tab === 'stock') setTab('products')
+  }, [canManageStock, tab])
 
   useEffect(() => {
     if (!dataError) return
@@ -184,6 +190,7 @@ export default function App() {
             )}
             {tab === 'pos' && <PosPage cart={cart} onCartChange={setCart} cartCreatedAt={cartCreatedAt} onCartCreatedAt={setCartCreatedAt} onOpenSettings={() => setTab('settings')} />}
             {tab === 'documents' && <OrderDocumentsPage />}
+            {tab === 'stock' && canManageStock && <StockManagement />}
             {tab === 'settings' && <SettingsPage units={units} categories={categories} products={products} onProductsChange={setProducts} />}
             {tab === 'account' && (
                 <div className="page account-page">

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { collection, doc, getDocs, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { addDoc, collection, doc, getDocs, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useAuth } from '../context/AuthContext'
 import { logActivity } from '../utils/activityLog'
@@ -19,8 +19,13 @@ async function commitInChunks(updates) {
   }
 }
 
-export default function BulkPriceTool({ categories, units = [], products = [], onProductsChange, embedded = false }) {
+export default function BulkPriceTool({ categories, units = [], products = [], onProductsChange, toolMode = 'price', onPrimaryAction }) {
   const { profile } = useAuth()
+  const formId = useId()
+  const [supplierName, setSupplierName] = useState('')
+  const [supplierCode, setSupplierCode] = useState('')
+  const [suppliers, setSuppliers] = useState([])
+  const [supplierBusy, setSupplierBusy] = useState(false)
   const [scope, setScope] = useState('category') // category | manual
   const [mainCategory, setMainCategory] = useState('')
   const [subCategory, setSubCategory] = useState('')
@@ -32,7 +37,6 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
   const [bundleQty, setBundleQty] = useState('1')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
-  const [isOpen, setIsOpen] = useState(false)
 
   // สำหรับโหมด "เลือกสินค้าเอง"
   const [candidates, setCandidates] = useState([])
@@ -44,6 +48,32 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
 
   const mainCategories = useMemo(() => uniqueByName((categories || []).filter((c) => !c.parentCategory)), [categories])
   const unitOptions = useMemo(() => uniqueByName((units || []).map((unit) => (typeof unit === 'string' ? unit : unit?.name || '')).filter(Boolean)), [units])
+
+  useEffect(() => {
+    getDocs(query(collection(db, 'suppliers'), orderBy('name'))).then((snapshot) => {
+      setSuppliers(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })).filter((item) => item.active !== false))
+    }).catch((error) => {
+      setStatus(`โหลดรายชื่อผู้จัดจำหน่ายไม่สำเร็จ: ${error.message}`)
+    })
+  }, [])
+
+  useEffect(() => {
+    setStatus('')
+  }, [toolMode])
+
+  useEffect(() => {
+    if (!onPrimaryAction) return
+    const supplier = toolMode === 'supplier'
+    onPrimaryAction(toolMode, {
+      formId,
+      label: supplier
+        ? supplierBusy ? 'กำลังบันทึก...' : 'บันทึกผู้จัดจำหน่ายให้สินค้าที่เลือก'
+        : busy ? 'กำลังดำเนินการ...' : 'ปรับราคา',
+      disabled: supplier
+        ? supplierBusy || (scope === 'manual' && selectedIds.size === 0)
+        : busy || (scope === 'manual' && selectedIds.size === 0)
+    })
+  }, [toolMode, supplierBusy, busy, scope, selectedIds.size, onPrimaryAction, formId])
 
   const subCategories = useMemo(
     () =>
@@ -311,6 +341,83 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
     }
   }, [amount, bundleQty, candidates, mainCategory, scope, selectedIds, selectedUnit])
 
+  const applySupplierDetails = async (event) => {
+    event.preventDefault()
+    if (!supplierName.trim()) {
+      setStatus('กรุณากรอกชื่อบริษัทผู้จัดจำหน่าย')
+      return
+    }
+
+    let targets = []
+    if (scope === 'manual') {
+      targets = candidates.filter((product) => selectedIds.has(product.id))
+    } else {
+      const normalize = (value) => String(value ?? '').trim().toLowerCase()
+      targets = (products.length ? products : []).filter((product) => {
+        if (product.deletedAt) return false
+        const mainMatch = !mainCategory || normalize(product.category) === normalize(mainCategory)
+        const subMatch = !subCategory || normalize(product.subCategory) === normalize(subCategory)
+        return mainMatch && subMatch
+      })
+    }
+    if (!targets.length) {
+      setStatus('กรุณาเลือกสินค้าที่ต้องกำหนดผู้จัดจำหน่าย')
+      return
+    }
+    if (!window.confirm(`ยืนยันกำหนดผู้จัดจำหน่าย "${supplierName.trim()}${supplierCode.trim() ? ` (${supplierCode.trim()})` : ''}" ให้ ${targets.length} รายการหรือไม่?`)) return
+
+    setSupplierBusy(true)
+    setStatus('กำลังบันทึกผู้จัดจำหน่าย...')
+    try {
+      const normalizedName = supplierName.trim().toLocaleLowerCase('th')
+      const normalizedCode = supplierCode.trim().toLocaleLowerCase('th')
+      let supplier = suppliers.find((item) =>
+        (normalizedCode && String(item.code || '').trim().toLocaleLowerCase('th') === normalizedCode) ||
+        (!normalizedCode && String(item.name || '').trim().toLocaleLowerCase('th') === normalizedName)
+      )
+      if (!supplier) {
+        const supplierRef = await addDoc(collection(db, 'suppliers'), {
+          name: supplierName.trim(),
+          code: supplierCode.trim(),
+          phone: '',
+          note: '',
+          active: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+        supplier = { id: supplierRef.id, name: supplierName.trim(), code: supplierCode.trim() }
+        setSuppliers((current) => [...current, supplier].sort((left, right) => String(left.name).localeCompare(String(right.name), 'th')))
+      }
+
+      const updates = targets.map((product) => ({
+        ref: doc(db, 'products', product.id),
+        data: {
+          supplierId: supplier.id,
+          supplierName: supplierName.trim(),
+          supplierCode: supplierCode.trim(),
+          updatedAt: serverTimestamp()
+        }
+      }))
+      await commitInChunks(updates)
+      if (onProductsChange) {
+        onProductsChange((current) => current.map((product) => {
+          const target = targets.find((item) => item.id === product.id)
+          return target ? {
+            ...product,
+            supplierId: supplier.id,
+            supplierName: supplierName.trim(),
+            supplierCode: supplierCode.trim()
+          } : product
+        }))
+      }
+      setStatus(`บันทึกผู้จัดจำหน่ายสำเร็จ ${targets.length} รายการ`)
+    } catch (error) {
+      setStatus(`บันทึกผู้จัดจำหน่ายไม่สำเร็จ: ${error.message}`)
+    } finally {
+      setSupplierBusy(false)
+    }
+  }
+
   const apply = async (e) => {
     e.preventDefault()
     const val = Number(amount)
@@ -411,22 +518,91 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
     setBusy(false)
   }
 
-  const renderForm = () => (
-    <form onSubmit={apply} className="stack bulk-price-form">
-      {!embedded && <p className="muted small">
-        ปรับราคาทุก Step ของสินค้าที่ตรงเงื่อนไขในครั้งเดียว — การปรับแบบนี้จะไม่ถูกบันทึกลงประวัติราคารายสินค้า
-      </p>}
-
+  const renderSupplierForm = () => (
+    <form id={formId} onSubmit={applySupplierDetails} className="stack bulk-detail-supplier-form">
+      <div className="bulk-detail-section-head">
+        <div><span className="eyebrow">ผู้จัดจำหน่าย</span><h3>กำหนดบริษัทให้หลายรายการ</h3></div>
+      </div>
       <div className="field-row bulk-price-scope-row">
         <label className="field bulk-price-scope-option">
-          <input type="radio" name="bulk-scope" checked={scope === 'category'} onChange={() => setScope('category')} />
-          <span> ปรับตามหมวดหมู่</span>
+          <input type="radio" name="supplier-bulk-scope" checked={scope === 'category'} onChange={() => setScope('category')} />
+          <span> ตามหมวดหมู่</span>
         </label>
         <label className="field bulk-price-scope-option">
-          <input type="radio" name="bulk-scope" checked={scope === 'manual'} onChange={() => setScope('manual')} />
-          <span> เลือกสินค้าเอง (สูงสุด {MAX_MANUAL_SELECTION} รายการ)</span>
+          <input type="radio" name="supplier-bulk-scope" checked={scope === 'manual'} onChange={() => setScope('manual')} />
+          <span> เลือกสินค้าเอง</span>
         </label>
       </div>
+      <div className="field-row">
+        <label className="field"><span>หมวดหมู่หลัก</span>
+          <select value={mainCategory} onChange={(event) => changeMainCategory(event.target.value)}>
+            <option value="">{scope === 'manual' ? 'เลือกหมวดหมู่หลัก...' : 'ทุกหมวดหมู่'}</option>
+            {mainCategories.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}
+          </select>
+        </label>
+        {mainCategory && subCategories.length > 0 && (
+          <label className="field"><span>หมวดหมู่ย่อย</span>
+            <select value={subCategory} onChange={(event) => changeSubCategory(event.target.value)}>
+              <option value="">ทุกหมวดหมู่ย่อย</option>
+              {subCategories.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      {scope === 'manual' && (
+        <div className="stack bulk-price-selection-panel">
+          <div className="field-row bulk-price-search-row">
+            <input className="search-input bulk-price-search-input" placeholder="ค้นหาสินค้าด้วยชื่อ" value={nameSearch} onChange={(event) => setNameSearch(event.target.value)} />
+            <button type="button" className="btn btn-ghost" onClick={searchByName} disabled={!nameSearch.trim() || searchingByName}>{searchingByName ? 'กำลังค้นหา...' : 'ค้นหา'}</button>
+          </div>
+          <button type="button" className="btn btn-ghost" onClick={loadCandidates} disabled={!mainCategory || loadingCandidates}>{loadingCandidates ? 'กำลังโหลด...' : 'โหลดรายการสินค้าในหมวดนี้'}</button>
+          {candidates.length > 0 && (
+            <>
+              <p className="muted small">เลือกแล้ว {selectedIds.size} รายการ</p>
+              <div className="bulk-price-list">
+                {filteredCandidates.map((product) => (
+                  <label key={product.id} className="field-row bulk-price-item">
+                    <input type="checkbox" checked={selectedIds.has(product.id)} onChange={() => toggleSelect(product.id)} />
+                    <span>{product.name} {product.code ? `(${product.code})` : ''}</span>
+                  </label>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      <div className="field-row">
+        <label className="field"><span>ชื่อบริษัทผู้จัดจำหน่าย *</span>
+          <input list="bulk-supplier-options" value={supplierName} onChange={(event) => setSupplierName(event.target.value)} placeholder="เช่น บริษัท สกุลไชย จำกัด" />
+          <datalist id="bulk-supplier-options">{suppliers.map((supplier) => <option key={supplier.id} value={supplier.name} />)}</datalist>
+        </label>
+        <label className="field"><span>รหัสบริษัทผู้จัดจำหน่าย</span>
+          <input list="bulk-supplier-code-options" value={supplierCode} onChange={(event) => setSupplierCode(event.target.value)} placeholder="เช่น SUP-001" />
+          <datalist id="bulk-supplier-code-options">{suppliers.map((supplier) => supplier.code ? <option key={supplier.id} value={supplier.code} /> : null)}</datalist>
+        </label>
+      </div>
+      {status && <p className="muted small">{status}</p>}
+      {!onPrimaryAction && (
+        <button type="submit" className="btn btn-primary" disabled={supplierBusy || (scope === 'manual' && selectedIds.size === 0)}>
+          {supplierBusy ? 'กำลังบันทึก...' : 'บันทึกผู้จัดจำหน่ายให้สินค้าที่เลือก'}
+        </button>
+      )}
+    </form>
+  )
+
+  const renderForm = () => (
+    <div className="stack bulk-detail-manager">
+      {toolMode === 'supplier' ? renderSupplierForm() : (
+    <form id={formId} onSubmit={apply} className="stack bulk-price-form">
+      <p className="muted small">ปรับราคาสินค้าหลายรายการในครั้งเดียว การปรับนี้ไม่บันทึกลงประวัติราคารายสินค้า</p>
+
+      <section className="bulk-price-form-section">
+        <h3>เลือกสินค้า</h3>
+        <div className="segmented-control bulk-price-scope-control" role="group" aria-label="วิธีเลือกสินค้า">
+          <button type="button" aria-pressed={scope === 'category'} className={scope === 'category' ? 'active' : ''} onClick={() => setScope('category')}>ปรับตามหมวดหมู่</button>
+          <button type="button" aria-pressed={scope === 'manual'} className={scope === 'manual' ? 'active' : ''} onClick={() => setScope('manual')}>เลือกสินค้าเอง</button>
+        </div>
+        {scope === 'manual' && <p className="muted small">เลือกได้สูงสุด {MAX_MANUAL_SELECTION.toLocaleString('th-TH')} รายการ</p>}
 
       <div className="field-row">
         <label className="field">
@@ -522,7 +698,10 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
           )}
         </div>
       )}
+      </section>
 
+      <section className="bulk-price-form-section">
+        <h3>กำหนดการปรับ</h3>
       <div className="field-row">
         {direction !== 'newPrice' && (
           <label className="field">
@@ -564,11 +743,10 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
           </select>
         </label>
       </div>
-      <p className="muted small">
-        เมื่อเลือกหน่วยนับ ระบบจะใช้หน่วยนั้นเป็น Step เป้าหมายกับสินค้าที่เลือก โดยเพิ่มเป็น Step ใหม่เมื่อเลือก "ตั้งราคาใหม่" หรืออัปเดตราคา/จำนวนของ Step ชื่อเดียวกันที่มีอยู่แล้ว รายการสินค้าไม่ได้ถูกกรองด้วยหน่วยนับนี้
-        ถ้าเลือกเพิ่ม/ลดราคา สินค้าที่ไม่มี Step หน่วยนี้จะถูกข้ามเพราะไม่มีราคาเดิมให้คำนวณ หากไม่เลือกหน่วยนับ ระบบจะปรับตามระดับราคาใน Step ตามปกติ: ระดับ 0 คือหน่วยฐาน ส่วนระดับ 1,2,3... คือ Step ที่ใหญ่ขึ้นตามลำดับในหน้า "หน่วยและบันไดราคา"
-        ราคาที่กรอกเป็นราคาต่อหน่วยฐาน และจำนวนชิ้น/หน่วยใช้กำหนดอัตราแปลงของ Step ใหม่หรือ Step ที่เลือก
-      </p>
+      <details className="bulk-price-help">
+        <summary>ℹ️ วิธีใช้และการเลือกหน่วยนับ</summary>
+        <p>เมื่อเลือกหน่วยนับ ระบบจะใช้หน่วยนั้นเป็น Step เป้าหมายกับสินค้าที่เลือก โดยเพิ่มเป็น Step ใหม่เมื่อเลือก “ตั้งราคาใหม่” หรืออัปเดตราคา/จำนวนของ Step ชื่อเดียวกันที่มีอยู่แล้ว รายการสินค้าไม่ได้ถูกกรองด้วยหน่วยนับนี้ หากเลือกเพิ่มหรือลดราคา สินค้าที่ไม่มี Step หน่วยนี้จะถูกข้ามเพราะไม่มีราคาเดิมให้คำนวณ หากไม่เลือกหน่วยนับ ระบบจะปรับตามระดับราคา: ระดับ 0 คือหน่วยฐาน ส่วนระดับ 1, 2, 3 คือ Step ที่ใหญ่ขึ้นตามลำดับในหน้า “หน่วยและบันไดราคา” ราคาที่กรอกเป็นราคาต่อหน่วยฐาน และจำนวนชิ้น/หน่วยใช้กำหนดอัตราแปลงของ Step ใหม่หรือ Step ที่เลือก</p>
+      </details>
       <label className="field">
         <span>{direction === 'newPrice' ? 'ราคาขายต่อหน่วยใหม่ (บาท/ชิ้น)' : 'จำนวน'}</span>
         <input
@@ -594,42 +772,24 @@ export default function BulkPriceTool({ categories, units = [], products = [], o
         />
       </label>
       {previewBundle && (
-        <p className="muted small bulk-price-preview">
+        <div className="bulk-price-preview-group">
+          <h3>ตัวอย่างผลลัพธ์</h3>
+          <p className="muted small bulk-price-preview">
           ตัวอย่างคำนวณ: {previewBundle.perUnit} บาท/ชิ้น × {previewBundle.quantity} ชิ้น = {previewBundle.bundle} บาท/{previewBundle.bundleLabel}
-        </p>
-      )}
-      {status && <p className="muted small">{status}</p>}
-      <button type="submit" className="btn btn-primary" disabled={busy || (scope === 'manual' && selectedIds.size === 0)}>
-        {busy ? 'กำลังดำเนินการ...' : 'ปรับราคา'}
-      </button>
-    </form>
-  )
-
-  if (embedded) return <div className="settings-tool-embedded">{renderForm()}</div>
-
-  return (
-    <div className="bulk-image-tool bulk-price-tool">
-      <div className="bulk-image-header">
-        <h3>💰 ปรับราคาสินค้าแบบหลายรายการ</h3>
-        <button type="button" className="btn btn-ghost" onClick={() => setIsOpen((value) => !value)}>
-          {isOpen ? 'ซ่อน Popup' : 'เปิด Popup'}
-        </button>
-      </div>
-
-      {isOpen && (
-        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setIsOpen(false)}>
-          <div className="modal-card settings-manager bulk-price-modal" role="dialog" aria-modal="true">
-            <div className="page-head settings-manager-head">
-              <div>
-                <span className="eyebrow">Bulk price update</span>
-                <h2>ปรับราคาสินค้าแบบหลายรายการ</h2>
-              </div>
-              <button className="icon-btn" type="button" onClick={() => setIsOpen(false)} aria-label="ปิด">✕</button>
-            </div>
-            <div className="stack">{renderForm()}</div>
-          </div>
+          </p>
         </div>
+      )}
+      </section>
+      {status && <p className="muted small">{status}</p>}
+      {!onPrimaryAction && (
+        <button type="submit" className="btn btn-primary" disabled={busy || (scope === 'manual' && selectedIds.size === 0)}>
+          {busy ? 'กำลังดำเนินการ...' : 'ปรับราคา'}
+        </button>
+      )}
+    </form>
       )}
     </div>
   )
+
+  return <div className="settings-tool-embedded">{renderForm()}</div>
 }

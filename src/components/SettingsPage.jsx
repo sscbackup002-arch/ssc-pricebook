@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { collection, doc, getDocs, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useAuth } from '../context/AuthContext'
@@ -48,6 +48,163 @@ function SettingsGroup({ title, children, className = '' }) {
   )
 }
 
+function ProductDetailsPopup({ categories, units, products, onProductsChange, isAdmin, onClose }) {
+  const [view, setView] = useState('home')
+  const [visited, setVisited] = useState(() => new Set())
+  const [primaryAction, setPrimaryAction] = useState(null)
+  const headingRef = useRef(null)
+  const pagerRef = useRef(null)
+  const tileRefs = useRef({})
+  const previousDetail = useRef('')
+  const viewRef = useRef(view)
+  const primaryActions = useRef({})
+  viewRef.current = view
+  const activeProducts = products.filter((product) => !product.deletedAt)
+  const detailItems = [
+    { id: 'price', title: 'ปรับราคา', description: 'ปรับราคาสินค้าหลายรายการ', icon: 'price' },
+    { id: 'supplier', title: 'ผู้จัดจำหน่าย', description: 'กำหนดบริษัทและรหัสผู้จำหน่าย', icon: 'store' },
+    { id: 'images', title: 'จัดการรูปภาพ', description: 'เพิ่มและจัดรูปสินค้าหลายรายการ', icon: 'image' },
+    ...(isAdmin ? [{ id: 'image-fit', title: 'จัดรูปเดิมให้พอดี', description: 'ปรับภาพสินค้าที่มีอยู่แล้ว', icon: 'expand' }] : [])
+  ]
+  const selectedItem = detailItems.find((item) => item.id === view)
+  const priceToolActive = view === 'price' || view === 'supplier'
+
+  const updatePrimaryAction = useCallback((id, action) => {
+    if (action) primaryActions.current[id] = action
+    else delete primaryActions.current[id]
+    if (viewRef.current === id) setPrimaryAction(action)
+  }, [])
+
+  useEffect(() => {
+    if (pagerRef.current) pagerRef.current.scrollLeft = 0
+    if (view === 'home') {
+      if (previousDetail.current) {
+        const tile = tileRefs.current[previousDetail.current]
+        if (tile) requestAnimationFrame(() => {
+          tile.focus({ preventScroll: true })
+          if (pagerRef.current) pagerRef.current.scrollLeft = 0
+        })
+      }
+      return
+    }
+    previousDetail.current = view
+    requestAnimationFrame(() => {
+      headingRef.current?.focus({ preventScroll: true })
+      if (pagerRef.current) pagerRef.current.scrollLeft = 0
+    })
+  }, [view])
+
+  const openDetail = (id) => {
+    previousDetail.current = id
+    viewRef.current = id
+    setPrimaryAction(primaryActions.current[id] || null)
+    setVisited((current) => new Set(current).add(id))
+    setView(id)
+  }
+  const goBack = () => {
+    viewRef.current = 'home'
+    setPrimaryAction(null)
+    setView('home')
+  }
+  const onEscape = () => {
+    if (view !== 'home') goBack()
+    else onClose()
+  }
+
+  return (
+    <PopupLayer
+      title={selectedItem?.title || 'จัดการรายละเอียดสินค้า'}
+      description={selectedItem?.description || 'เลือกหมวดหมู่ที่ต้องการจัดการ'}
+      onClose={onClose}
+      onEscape={onEscape}
+      footer={primaryAction && selectedItem && (
+        <div className="settings-details-primary-footer">
+          {primaryAction.description && <p>{primaryAction.description}</p>}
+          {primaryAction.hint && <span>{primaryAction.hint}</span>}
+          <button
+            type={primaryAction.formId ? 'submit' : 'button'}
+            form={primaryAction.formId}
+            className="btn btn-primary"
+            onClick={primaryAction.onClick}
+            disabled={primaryAction.disabled}
+          >
+            {primaryAction.label}
+          </button>
+        </div>
+      )}
+      headerContent={selectedItem && (
+        <button type="button" className="btn btn-ghost settings-details-back" onClick={goBack}>
+          <Icon name="chevron-left" size={18} /> กลับ
+        </button>
+      )}
+      className="settings-popup settings-popup-wide settings-details-popup"
+    >
+      <div ref={pagerRef} className={`settings-details-pager ${view !== 'home' ? 'is-detail' : ''}`}>
+        <div className="settings-details-track">
+          <section
+            className="settings-details-panel settings-details-home"
+            aria-label="หมวดจัดการรายละเอียดสินค้า"
+            aria-hidden={view !== 'home'}
+            ref={(element) => { if (element) element.inert = view !== 'home' }}
+          >
+            <div className="settings-details-grid">
+              {detailItems.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  ref={(element) => { tileRefs.current[item.id] = element }}
+                  className="settings-details-card"
+                  onClick={() => openDetail(item.id)}
+                  aria-label={`${item.title}: ${item.description}`}
+                >
+                  <Icon name={item.icon} size={28} />
+                  <span className="settings-details-card-title">{item.title}</span>
+                  <span className="settings-details-card-description">{item.description}</span>
+                  <span className="settings-details-card-count">{activeProducts.length.toLocaleString('th-TH')} สินค้า</span>
+                </button>
+              ))}
+            </div>
+          </section>
+          <section
+            className="settings-details-panel settings-details-content"
+            aria-label={selectedItem?.title || 'รายละเอียดหมวดหมู่'}
+            aria-hidden={view === 'home'}
+            ref={(element) => { if (element) element.inert = view === 'home' }}
+          >
+            <h2 ref={headingRef} className="settings-details-content-heading" tabIndex={-1}>{selectedItem?.title}</h2>
+            {(visited.has('price') || visited.has('supplier')) && (
+              <div
+                className={`settings-details-tool ${priceToolActive ? 'is-active' : ''}`}
+                aria-hidden={!priceToolActive}
+                ref={(element) => { if (element) element.inert = !priceToolActive }}
+              >
+                <BulkPriceTool
+                  categories={categories}
+                  units={units}
+                  products={products}
+                  onProductsChange={onProductsChange}
+                  toolMode={view === 'supplier' ? 'supplier' : 'price'}
+                  onPrimaryAction={updatePrimaryAction}
+                />
+              </div>
+            )}
+            {visited.has('images') && (
+              <div className={`settings-details-tool ${view === 'images' ? 'is-active' : ''}`} aria-hidden={view !== 'images'} ref={(element) => { if (element) element.inert = view !== 'images' }}>
+                <BulkImageUploadTool categories={categories} products={products} embedded onPrimaryAction={updatePrimaryAction} />
+              </div>
+            )}
+            {isAdmin && visited.has('image-fit') && (
+              <div className={`settings-details-tool ${view === 'image-fit' ? 'is-active' : ''}`} aria-hidden={view !== 'image-fit'} ref={(element) => { if (element) element.inert = view !== 'image-fit' }}>
+                <LegacyImageFitTool categories={categories} products={activeProducts} onPrimaryAction={updatePrimaryAction} />
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </PopupLayer>
+  )
+}
+
 export default function SettingsPage({ units = [], categories = [], products = [], onProductsChange }) {
   const { profile } = useAuth()
   const canEdit = profile?.role === 'admin' || profile?.role === 'editor'
@@ -90,7 +247,7 @@ export default function SettingsPage({ units = [], categories = [], products = [
 
   useEffect(() => setShopDetails(remoteShopDetails), [remoteShopDetails])
   useEffect(() => {
-    if (activeDialog !== 'price' && activeDialog !== 'images' && activeDialog !== 'image-fit') setInfoDialog('')
+    if (activeDialog !== 'details') setInfoDialog('')
   }, [activeDialog])
 
   const copyLink = async () => {
@@ -212,9 +369,7 @@ export default function SettingsPage({ units = [], categories = [], products = [
       title: 'เครื่องมือสินค้า',
       className: 'settings-group-tools',
       rows: [
-        { icon: 'price', title: 'ปรับราคาหลายรายการ', subtitle: 'ปรับราคาเป็นชุดตามหมวดหมู่หรือสินค้าที่เลือก', tone: 'tools', onClick: () => setActiveDialog('price') },
-        { icon: 'image', title: 'จัดการรูปภาพหลายรายการ', subtitle: 'จับคู่และเพิ่มรูปภาพให้สินค้าเป็นชุด', count: activeProducts.length, tone: 'tools', onClick: () => setActiveDialog('images') },
-        ...(isAdmin ? [{ icon: 'image', title: 'จัดรูปเดิมให้พอดี', subtitle: 'สำรองและปรับรูปสินค้าเก่าเป็นชุด', tone: 'tools', onClick: () => setActiveDialog('image-fit') }] : []),
+        { icon: 'price', title: 'จัดการรายละเอียดสินค้า', subtitle: 'ปรับราคา ผู้จัดจำหน่าย และจัดรูปภาพหลายรายการ', count: activeProducts.length, tone: 'tools', onClick: () => setActiveDialog('details') },
         { icon: 'sheet', title: 'นำเข้า/ส่งออก Excel-CSV', subtitle: 'จัดการข้อมูลสินค้าด้วยไฟล์', tone: 'tools', onClick: () => setActiveDialog('csv') },
         { icon: 'trash', title: 'ถังขยะ', subtitle: 'เก็บรายการที่ลบไว้ 30 วัน', count: trashedCount, tone: 'tools', onClick: () => setActiveDialog('trash') }
       ]
@@ -333,22 +488,15 @@ export default function SettingsPage({ units = [], categories = [], products = [
         </PopupLayer>
       )}
 
-      {activeDialog === 'price' && (
-        <PopupLayer title="ปรับราคาหลายรายการ" description="ปรับราคาในชุดตามหมวดหมู่หรือสินค้าที่เลือก" onClose={() => setActiveDialog('')} className="settings-popup settings-popup-wide">
-          <BulkPriceTool categories={categories} units={units} products={products} onProductsChange={onProductsChange} embedded />
-          <div className="settings-tool-info"><span>ปรับราคาสินค้าเป็นชุดโดยไม่บันทึกประวัติรายสินค้า</span><button type="button" className="btn btn-ghost btn-sm" onClick={() => setInfoDialog('price')} aria-label="ข้อมูลเพิ่มเติมเกี่ยวกับการปรับราคา"><Icon name="info" /> ข้อมูล</button></div>
-        </PopupLayer>
-      )}
-      {activeDialog === 'images' && (
-        <PopupLayer title="จัดการรูปภาพหลายรายการ" description="เลือกและจับคู่ไฟล์รูปภาพให้สินค้าหลายรายการ" onClose={() => setActiveDialog('')} className="settings-popup settings-popup-wide">
-          <BulkImageUploadTool categories={categories} products={products} embedded />
-          <div className="settings-tool-info"><span>เลือกไฟล์หลายภาพแล้วตรวจสอบการจับคู่ก่อนบันทึก</span><button type="button" className="btn btn-ghost btn-sm" onClick={() => setInfoDialog('images')} aria-label="ข้อมูลเพิ่มเติมเกี่ยวกับการจัดการรูปภาพ"><Icon name="info" /> ข้อมูล</button></div>
-        </PopupLayer>
-      )}
-      {activeDialog === 'image-fit' && isAdmin && (
-        <PopupLayer title="จัดรูปเดิมให้พอดี" description="สำรองรูปเดิมก่อน แล้วประมวลผลและตรวจทีละ 20 รายการ" onClose={() => setActiveDialog('')} className="settings-popup settings-popup-wide">
-          <LegacyImageFitTool categories={categories} products={activeProducts} />
-        </PopupLayer>
+      {activeDialog === 'details' && (
+        <ProductDetailsPopup
+          categories={categories}
+          units={units}
+          products={products}
+          onProductsChange={onProductsChange}
+          isAdmin={isAdmin}
+          onClose={() => setActiveDialog('')}
+        />
       )}
       {activeDialog === 'csv' && (
         <PopupLayer title="นำเข้า/ส่งออก Excel-CSV" description="ดาวน์โหลดข้อมูลสินค้า หรือเลือกไฟล์เพื่อนำเข้า" onClose={() => setActiveDialog('')} className="settings-popup settings-popup-wide">
