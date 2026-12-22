@@ -1,4 +1,5 @@
 import { baseUnitsPerLevel } from './priceOptimizer'
+import { getStockTotal, hasTrackedStock } from '../stock/stockModel'
 
 export function sellableTiers(product) {
   const productId = product?.id || 'unknown-product'
@@ -14,7 +15,7 @@ export function sellableTiers(product) {
         id: level.id ? `${productId}-${level.id}` : `${productId}-${label}-${level.unitName || 'หน่วย'}-${index}`,
         productId: product.id,
         baseUnitsPerUnit: sizes[index] || 1,
-        tracksStock: product.stock !== null && product.stock !== undefined
+        tracksStock: hasTrackedStock(product)
       }))
     })
   }
@@ -26,7 +27,7 @@ export function sellableTiers(product) {
     id: level.id ? `${productId}-${level.id}` : `${productId}-${level.unitName || 'หน่วย'}-${index}`,
     productId: product.id,
     baseUnitsPerUnit: sizes[index] || 1,
-    tracksStock: product.stock !== null && product.stock !== undefined
+    tracksStock: hasTrackedStock(product)
   }))
 }
 
@@ -40,7 +41,8 @@ export function addProductToCart(currentCart, product, tier = sellableTiers(prod
   const baseUnitsPerUnit = Number(tier.baseUnitsPerUnit || 1)
   const effectiveUnitPrice = baseUnitPrice * baseUnitsPerUnit
 
-  if (tier.tracksStock && Number(product.stock ?? 0) < Number(baseUnitsPerUnit * qtyToAdd)) {
+  const availableStock = getStockTotal(product)
+  if (tier.tracksStock && availableStock < Number(baseUnitsPerUnit * qtyToAdd)) {
     return { cart: currentCart, error: `สต็อกสินค้าไม่พอ: ${product.name}` }
   }
   const key = `${product.id}-${tier.variantLabel || ''}-${tier.unitName}`
@@ -61,7 +63,7 @@ export function addProductToCart(currentCart, product, tier = sellableTiers(prod
       baseUnitsPerUnit,
       baseUnitName: product.levels?.at(-1)?.unitName || 'ชิ้น',
       unitPrice: effectiveUnitPrice,
-      availableStock: tier.tracksStock ? Number(product.stock ?? 0) : null,
+      availableStock: tier.tracksStock ? availableStock : null,
       tracksStock: tier.tracksStock,
       name: tier.variantLabel ? `${product.name} (${tier.variantLabel})` : product.name,
       unitName: tier.unitName,

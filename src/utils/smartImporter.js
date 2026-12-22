@@ -16,6 +16,13 @@ const FIELD_ALIASES = {
 	sub_category: ['ชื่อกลุ่มสินค้าย่อย ระดับ 2', 'กลุ่มสินค้าย่อย', 'หมวดหมู่อย่าย', 'sub_category', 'category_l2', 'sub_cat'],
 	main_category_sort: ['ลำดับการแสดงผลของกลุ่มสินค้า ระดับ 1', 'ลำดับหมวดหลัก', 'main_category_sort', 'cat1_sort'],
 	sub_category_sort: ['ลำดับการแสดงผลของกลุ่มสินค้า ระดับ 2', 'ลำดับหมวดย่อย', 'sub_category_sort', 'cat2_sort']
+	, supplier_name: ['ชื่อผู้จัดจำหน่าย', 'ชื่อบริษัทผู้จำหน่าย', 'supplier_name', 'supplier', 'บริษัท'],
+	supplier_code: ['รหัสผู้จัดจำหน่าย', 'รหัสบริษัท', 'supplier_code', 'suppliercode'],
+	stock_shelf: ['สต็อกหน้าชั้น', 'stock_shelf', 'shelf_stock', 'stockshelf'],
+	stock_warehouse: ['สต็อกโกดัง', 'stock_warehouse', 'warehouse_stock', 'stockwarehouse'],
+	low_stock_threshold: ['เกณฑ์สต็อกขั้นต่ำ', 'เกณฑ์แจ้งเตือน', 'low_stock_threshold', 'lowstockthreshold'],
+	shelf_threshold: ['เกณฑ์หน้าชั้น', 'shelf_threshold', 'shelfthreshold'],
+	warehouse_threshold: ['เกณฑ์โกดัง', 'warehouse_threshold', 'warehousethreshold']
 };
 
 /**
@@ -141,6 +148,19 @@ const processParsedRows = (rawData, headers, existingProducts) => {
 		const name = String(row[colMap.name] || '').trim();
 		const mainCat = String(row[colMap.main_category] || '').trim();
 		const subCat = String(row[colMap.sub_category] || '').trim();
+		const supplierName = String(row[colMap.supplier_name] || '').trim();
+		const supplierCode = String(row[colMap.supplier_code] || '').trim();
+		const stockShelf = Number(row[colMap.stock_shelf] ?? 0) || 0;
+		const stockWarehouse = Number(row[colMap.stock_warehouse] ?? 0) || 0;
+		const lowStockThreshold = row[colMap.low_stock_threshold] === undefined || row[colMap.low_stock_threshold] === ''
+			? null
+			: Number(row[colMap.low_stock_threshold]) || 0;
+		const shelfThreshold = row[colMap.shelf_threshold] === undefined || row[colMap.shelf_threshold] === ''
+			? null
+			: Number(row[colMap.shelf_threshold]) || 0;
+		const warehouseThreshold = row[colMap.warehouse_threshold] === undefined || row[colMap.warehouse_threshold] === ''
+			? null
+			: Number(row[colMap.warehouse_threshold]) || 0;
 
 		if (!sku && !name) return; // ข้ามแถวว่าง
 
@@ -187,6 +207,14 @@ const processParsedRows = (rawData, headers, existingProducts) => {
 				name,
 				main_category: mainCat,
 				sub_category: subCat,
+				supplierName,
+				supplierCode,
+				stockShelf,
+				stockWarehouse,
+				stock: stockShelf + stockWarehouse,
+				lowStockThreshold,
+				shelfThreshold,
+				warehouseThreshold,
 				main_category_sort: Number(row[colMap.main_category_sort]) || 999,
 				sub_category_sort: Number(row[colMap.sub_category_sort]) || 999,
 				selling_price: standardPrice,

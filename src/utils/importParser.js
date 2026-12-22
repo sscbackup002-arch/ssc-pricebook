@@ -7,7 +7,15 @@ const SINGLE_FIELD_ALIASES = {
   number: ['เบอร์', 'เบอร์สินค้า', 'รุ่น', 'model'],
   size: ['ขนาด', 'size', 'ไซส์', 'ไซซ์'],
   category: ['หมวดหมู่', 'หมวด', 'category', 'cat', 'ประเภท'],
-  note: ['หมายเหตุ', 'โน้ต', 'note', 'remark', 'comment', 'รายละเอียด']
+  note: ['หมายเหตุ', 'โน้ต', 'note', 'remark', 'comment', 'รายละเอียด'],
+  supplierId: ['รหัสผู้จัดจำหน่าย id', 'supplierid', 'supplier_id'],
+  supplierName: ['ชื่อผู้จัดจำหน่าย', 'ชื่อบริษัทผู้จำหน่าย', 'supplier', 'suppliername', 'supplier_name', 'บริษัท'],
+  supplierCode: ['รหัสผู้จัดจำหน่าย', 'รหัสบริษัท', 'suppliercode', 'supplier_code'],
+  stockShelf: ['สต็อกหน้าชั้น', 'stockShelf', 'shelfstock', 'stock_shelf'],
+  stockWarehouse: ['สต็อกโกดัง', 'stockWarehouse', 'warehousestock', 'stock_warehouse'],
+  lowStockThreshold: ['เกณฑ์สต็อกขั้นต่ำ', 'เกณฑ์แจ้งเตือน', 'lowstockthreshold', 'low_stock_threshold'],
+  shelfThreshold: ['เกณฑ์หน้าชั้น', 'shelfthreshold', 'shelf_threshold'],
+  warehouseThreshold: ['เกณฑ์โกดัง', 'warehousethreshold', 'warehouse_threshold']
 }
 
 // คอลัมน์ที่มีเลขต่อท้าย (หน่วย1, ราคา1, ...) — จับคู่จากส่วนที่เหลือหลังตัดเลขออก ไม่จำกัดว่าไปได้กี่ Step
@@ -106,6 +114,13 @@ export function rowFromRaw(raw, headerMap) {
     .filter(Boolean)
 
   if (levels.length) levels[levels.length - 1].qtyToNext = null
+
+  ;['stockShelf', 'stockWarehouse', 'lowStockThreshold', 'shelfThreshold', 'warehouseThreshold'].forEach((field) => {
+    if (out[field] !== undefined && out[field] !== '') out[field] = Number(out[field]) || 0
+  })
+  if (out.stockShelf !== undefined || out.stockWarehouse !== undefined) {
+    out.stock = (Number(out.stockShelf) || 0) + (Number(out.stockWarehouse) || 0)
+  }
 
   return { ...out, levels }
 }
